@@ -1,5 +1,5 @@
 use crate::spreadsheet_input::is_text;
-use calamine::{Data, Reader};
+use calamine::{Data, DataRef, Reader, Sheets};
 use crate::spreadsheet_input::open_workbook_auto;
 use chrono::{Local, NaiveDateTime, NaiveTime};
 #[cfg(test)]
@@ -11,7 +11,7 @@ use rust_xlsxwriter::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -1884,7 +1884,12 @@ fn read_sheet_preview_rows(
     // 不为尾部的 mergeCells 解析整张表；目录、前部行和同源基准均复用有界缓存。
     let (_, names) = crate::disk_table::workbook_sheets(path, sheet)?;
     let selected = sheet.or_else(|| names.first().map(String::as_str));
-    let (_, _, rows) = crate::disk_table::preview_source(path, selected, limit)?;
+    let (_, _, mut rows) = crate::disk_table::preview_source(path, selected, limit)?;
+    if !is_text(path) {
+        for row in &mut rows {
+            row.truncate(row.iter().rposition(|cell| !cell.is_empty()).map_or(0, |col| col + 1));
+        }
+    }
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let rows = rows.into_iter().map(|mut row| {
         row.resize(width, String::new());
@@ -2068,11 +2073,7 @@ fn write_vertical_xlsx_stream(
     let mut out_row = 0usize;
     let mut wrote = false;
     let mut warnings = Vec::new();
-    let matched = params
-        .header_matching
-        .as_ref()
-        .map(build_matched_layout)
-        .transpose()?;
+    let matched = prepare_matched_layout(inputs, params, progress, cancel, &mut warnings)?;
     if matched.is_some() {
         // 匹配模式固定输出「来源文件 + 来源Sheet + 模板列 + 独立列」，只保留
         // 一行表头；各文件的表头行由计划携带，不再混入数据。
@@ -2197,11 +2198,13 @@ fn write_vertical_xlsx_stream(
                 &name,
                 assignment.map(|a| a.header_row + a.header_rows_count),
             )?;
-            if let Some(assignment) = assignment {
+            if let (Some(layout), Some(assignment), Some(position)) =
+                (matched.as_ref(), assignment, assignment_pos)
+            {
                 let current = display_rows(&physical_cell_rows(
                     &range, Some(assignment.header_row + assignment.header_rows_count),
                 )).into_iter().skip(assignment.header_row).collect::<Vec<_>>();
-                verify_current_headers(&current, path, &name, assignment)?;
+                verify_current_headers(&current, path, &name, assignment, layout.confirmed_widths[position])?;
             }
             let mut reorder_buffer = Vec::new();
             let (start_row, start_col) = range.start().unwrap_or((0, 0));
@@ -2296,23 +2299,32 @@ fn verify_current_headers(
     path: &Path,
     sheet: &str,
     assignment: &crate::excel_header_match::FileAssignment,
+    confirmed_width: usize,
 ) -> Result<(), AppError> {
     // 无表头页从首行保留，不能拿占位列名去和参数内容复核。
     if assignment.header_rows_count == 0 { return Ok(()); }
+    // 从已确认的列位恢复尾部空格，避免整表范围或样式空格改变表头列宽。
+    let rows = current_rows.iter().map(|row| {
+        let mut cells = row[..row.len().min(confirmed_width)].to_vec();
+        cells.resize(confirmed_width, String::new());
+        cells
+    }).collect::<Vec<_>>();
     let flattened = if assignment.header_rows_count >= 2 {
         crate::excel_header_match::flatten_two_layer(
-            current_rows.first().map(Vec::as_slice).unwrap_or(&[]),
-            current_rows.get(1).map(Vec::as_slice).unwrap_or(&[]),
+            rows.first().map(Vec::as_slice).unwrap_or(&[]),
+            rows.get(1).map(Vec::as_slice).unwrap_or(&[]),
         )
     } else {
         crate::excel_header_match::single_layer_headers(
-            current_rows.first().map(Vec::as_slice).unwrap_or(&[]),
+            rows.first().map(Vec::as_slice).unwrap_or(&[]),
         )
     };
-    let same = flattened.len() == assignment.headers.len()
+    let same = current_rows.len() == assignment.header_rows_count
+        && !current_rows.iter().any(|row| row.iter().skip(confirmed_width).any(|cell| !cell.is_empty()))
+        && flattened.len() == confirmed_width
         && flattened
             .iter()
-            .zip(assignment.headers.iter())
+            .zip(&assignment.headers[..confirmed_width])
             .all(|(a, b)| a.trim() == b.trim());
     if same {
         return Ok(());
@@ -2366,7 +2378,7 @@ impl<'a> HeaderSnapshot<'a> {
         }
         self.rows.push(row.iter().map(Cell::display).collect());
         if self.rows.len() == assignment.header_rows_count {
-            verify_current_headers(&self.rows, &self.path, &self.sheet, assignment)?;
+            verify_current_headers(&self.rows, &self.path, &self.sheet, assignment, assignment.headers.len())?;
         }
         Ok(())
     }
@@ -2379,6 +2391,7 @@ impl<'a> HeaderSnapshot<'a> {
 struct MatchedLayout {
     ordered: Vec<crate::excel_header_match::FileAssignment>,
     index: HashMap<(String, String), usize>,
+    confirmed_widths: Vec<usize>,
     template_headers: Vec<String>,
     independent: Vec<String>,
     independent_slots: HashMap<(usize, usize), usize>,
@@ -2471,12 +2484,123 @@ fn build_matched_layout(
         ordered.push(assignment.clone());
     }
     Ok(MatchedLayout {
+        confirmed_widths: ordered.iter().map(|assignment| assignment.headers.len()).collect(),
         ordered,
         index,
         template_headers: plan.template_headers.clone(),
         independent,
         independent_slots: slots,
     })
+}
+
+/// 写出 XLSX/CSV 表头前确认有哪些正文列落在预览窗口之外。
+fn prepare_matched_layout(
+    inputs: &[PathBuf],
+    params: &MergeParams,
+    progress: Progress<'_>,
+    cancel: &AtomicBool,
+    warnings: &mut Vec<String>,
+) -> Result<Option<MatchedLayout>, AppError> {
+    let Some(plan) = &params.header_matching else { return Ok(None); };
+    let mut layout = build_matched_layout(plan)?;
+    let mut output_names: HashSet<String> = layout.template_headers.iter()
+        .chain(&layout.independent).cloned().collect();
+    for (file_index, path) in inputs.iter().enumerate() {
+        check_cancel(cancel)?;
+        if is_text(path) { continue; }
+        progress("inspect", file_index, inputs.len(), &format!("正在核对合并列：{}", file_name(path)));
+        let Ok(mut workbook) = open_workbook_auto(path) else { continue; };
+        for sheet in target_sheet_names(&workbook.sheet_names(), params) {
+            check_cancel(cancel)?;
+            let Some(position) = layout.assignment_position(path, &sheet) else { continue; };
+            let assignment = &mut layout.ordered[position];
+            if assignment.header_rows_count == 0 { continue; }
+            let first_data_row = assignment.header_row + assignment.header_rows_count;
+            let occupied = unplanned_workbook_columns(&mut workbook, &sheet, first_data_row, assignment.headers.len(), cancel)?;
+            let mut added = Vec::new();
+            for source in occupied {
+                if source >= EXCEL_MAX_COLS {
+                    return Err(error("EXCEL_COLUMN_LIMIT", "合并结果超过 Excel 最大列数。", None));
+                }
+                let letter = rust_xlsxwriter::utility::column_number_to_name(source as u16);
+                let label = format!("附加列 {letter}");
+                assignment.headers.resize(source + 1, String::new());
+                assignment.headers[source] = label.clone();
+                let target = if plan.original_order {
+                    while layout.template_headers.len() <= source {
+                        let physical = rust_xlsxwriter::utility::column_number_to_name(layout.template_headers.len() as u16);
+                        layout.template_headers.push(format!("附加列 {physical}"));
+                    }
+                    Some(source)
+                } else {
+                    let mut name = label.clone();
+                    let mut suffix = 2;
+                    while !output_names.insert(name.clone()) {
+                        name = format!("{label}({suffix})");
+                        suffix += 1;
+                    }
+                    layout.independent_slots.insert((position, source), layout.independent.len());
+                    layout.independent.push(name);
+                    None
+                };
+                assignment.columns.push(crate::excel_header_match::ColumnDecision {
+                    source, target, discard: false, manual: false, reason: "预览范围外的正文列".into(),
+                });
+                added.push(letter);
+            }
+            if !added.is_empty() {
+                warnings.push(format!("「{} / {}」已保留预览范围外有数据的列：{}。", file_name(path), sheet, added.join("、")));
+            }
+        }
+    }
+    Ok(Some(layout))
+}
+
+fn unplanned_workbook_columns(
+    workbook: &mut Sheets<BufReader<fs::File>>,
+    sheet: &str,
+    first_data_row: usize,
+    first_tail_column: usize,
+    cancel: &AtomicBool,
+) -> Result<BTreeSet<usize>, AppError> {
+    let mut occupied = BTreeSet::new();
+    if let Sheets::Xlsx(book) = workbook {
+        // 复用导出解析器的单元格读法。声明的 dimension 可能偏小，
+        // 必须扫描实际物理列；只记录有值的列号，避免再物化一张大表。
+        let Ok(mut cells) = book.worksheet_cells_reader(sheet) else { return Ok(occupied); };
+        for index in 0usize.. {
+            if index % 4096 == 0 { check_cancel(cancel)?; }
+            let cell = match cells.next_cell() {
+                Ok(Some(cell)) => cell,
+                Ok(None) => break,
+                // 正式读取仍会报告这张工作表读取失败。
+                Err(_) => return Ok(BTreeSet::new()),
+            };
+            let (row, col) = cell.get_position();
+            if row as usize >= first_data_row && col as usize >= first_tail_column
+                && !matches!(cell.get_value(), DataRef::Empty)
+                && !matches!(cell.get_value(), DataRef::String(value) if value.is_empty())
+                && !matches!(cell.get_value(), DataRef::SharedString(value) if value.is_empty())
+            {
+                occupied.insert(col as usize);
+            }
+        }
+    } else {
+        let Ok(range) = workbook.worksheet_range(sheet) else { return Ok(occupied); };
+        let Some((start_row, start_col)) = range.start() else { return Ok(occupied); };
+        let first_row = first_data_row.saturating_sub(start_row as usize);
+        let first_col = first_tail_column.saturating_sub(start_col as usize);
+        if first_col >= range.width() { return Ok(occupied); }
+        for (index, row) in range.rows().skip(first_row).enumerate() {
+            if index % 1024 == 0 { check_cancel(cancel)?; }
+            for (col, value) in row.iter().enumerate().skip(first_col) {
+                if !matches!(value, Data::Empty) && !matches!(value, Data::String(v) if v.is_empty()) {
+                    occupied.insert(start_col as usize + col);
+                }
+            }
+        }
+    }
+    Ok(occupied)
 }
 
 /// 按映射计划把一行源数据重排进「模板列 + 独立列」布局；独立列落位只认
@@ -2491,8 +2615,10 @@ fn reorder_matched_row(
     if assignment.headers.is_empty() && row.iter().any(|v| !v.is_empty()) {
         return Err(error("HEADER_PLAN_STALE", "预览中未识别到表头的工作表实际含有数据，请重新指定表头或选择原样保留后导出。", None));
     }
-    if assignment.header_rows_count == 0 && row.iter().skip(assignment.headers.len()).any(|v| !v.is_empty()) {
-        return Err(error("HEADER_PLAN_STALE", "原样保留页出现预览范围外的新列，请重新检查文件列数后导出。", None));
+    if row.iter().enumerate().skip(layout.confirmed_widths[assignment_index])
+        .any(|(col, value)| !value.is_empty() && assignment.headers.get(col).is_none_or(String::is_empty))
+    {
+        return Err(error("HEADER_PLAN_STALE", "合并时读到了尚未纳入计划的正文列，请重新检查文件列数后导出。", None));
     }
     let width = layout.template_headers.len() + layout.independent.len();
     buffer.clear();
@@ -2739,11 +2865,7 @@ fn write_vertical_csv_stream(
     let mut writer = csv::WriterBuilder::new().flexible(true).from_writer(file);
     let mut count = 0usize;
     let mut warnings = Vec::new();
-    let matched = params
-        .header_matching
-        .as_ref()
-        .map(build_matched_layout)
-        .transpose()?;
+    let matched = prepare_matched_layout(inputs, params, progress, cancel, &mut warnings)?;
     if let Some(layout) = &matched {
         let mut header = vec!["来源文件".to_string(), "来源Sheet".to_string()];
         header.extend(layout.template_headers.iter().cloned());
@@ -2784,9 +2906,9 @@ fn write_vertical_csv_stream(
                             Some(source.file_path.display().to_string()),
                         )
                     })?;
-                let assignment = layout.ordered[position].clone();
+                let assignment = &layout.ordered[position];
                 let mut buffer = Vec::new();
-                reorder_matched_row(&mut buffer, row, &assignment, position, layout)?;
+                reorder_matched_row(&mut buffer, row, assignment, position, layout)?;
                 let mut record = vec![source.file_name.clone(), source.sheet_name.clone()];
                 record.extend(buffer.iter().map(Cell::display));
                 writer.write_record(record).map_err(csv_error)?;
@@ -2834,22 +2956,17 @@ fn write_vertical_csv_stream(
                     warnings.extend(issues);
                     for source in &sheets {
                         let assignment = matched.as_ref().and_then(|layout| {
-                            layout.assignment(&source.file_path, &source.sheet_name)
-                        });
-                        let skip = matched.as_ref().and_then(|layout| {
                             layout
-                                .assignment(&source.file_path, &source.sheet_name)
-                                .map(|assignment| {
-                                    assignment.header_row + assignment.header_rows_count
-                                })
+                                .assignment_position(&source.file_path, &source.sheet_name)
+                                .map(|position| (&layout.ordered[position], layout.confirmed_widths[position]))
                         });
                         let skip = require_assignment(
                             &matched,
                             &source.file_path,
                             &source.sheet_name,
-                            skip,
+                            assignment.map(|(assignment, _)| assignment.header_row + assignment.header_rows_count),
                         )?;
-                        if let Some(assignment) = assignment {
+                        if let Some((assignment, confirmed_width)) = assignment {
                             let current: Vec<Vec<String>> = source
                                 .rows
                                 .iter()
@@ -2862,6 +2979,7 @@ fn write_vertical_csv_stream(
                                 &source.file_path,
                                 &source.sheet_name,
                                 assignment,
+                                confirmed_width,
                             )?;
                         }
                         for row in source.rows.iter().skip(skip) {

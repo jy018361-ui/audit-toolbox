@@ -374,6 +374,7 @@ describe("表头匹配网格", () => {
     fireEvent.click(screen.getByRole("button", { name: "按原列顺序导出" }));
     const plan = onConfirm.mock.calls[0][0] as HeaderMatchingPlanJson;
     expect(plan.templateHeaders).toEqual(["日期", "凭证号", "金额", "尾列"]);
+    expect(plan.originalOrder).toBe(true);
     expect(plan.rememberAliases).toEqual([]);
     expect(plan.assignments[1]).toMatchObject({ headerRow: 1, headerRowsCount: 1 });
     expect(plan.assignments[1].columns.map((column) => column.target)).toEqual([0, 1, 2, 3]);

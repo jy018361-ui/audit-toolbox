@@ -2,6 +2,7 @@ fn preview_position_plan(preview: &Value) -> Value {
     json!({
         "templatePath": preview["template"]["path"],
         "templateHeaders": preview["template"]["headers"],
+        "originalOrder": true,
         "rememberAliases": [],
         "assignments": preview["rows"].as_array().unwrap().iter().map(|row| json!({
             "path": row["path"], "sheet": row["sheet"],
@@ -13,6 +14,70 @@ fn preview_position_plan(preview: &Value) -> Value {
             ).collect::<Vec<_>>()
         })).collect::<Vec<_>>()
     })
+}
+
+#[test]
+fn header_regression_distinguishes_formatted_blanks_late_data_and_changed_headers() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("序时账.xlsx");
+    let write_source = |changed: bool| {
+        let mut book = Workbook::new();
+        let sheet = book.add_worksheet();
+        let style = Format::new().set_bold();
+        for (col, name) in ["日期", "凭证号", "摘要", "借方金额", "贷方金额"].into_iter().enumerate() {
+            sheet.write_string(3, col as u16, name).unwrap();
+        }
+        sheet.write_blank(3, 11, &style).unwrap();
+        sheet.write_blank(4, 11, &style).unwrap();
+        sheet.write_row(4, 0, ["2026-09-01", "记-001", "期初余额", "100", "0"]).unwrap();
+        sheet.write_row(40, 0, ["2026-09-02", "记-002", "分录", "0", "100"]).unwrap();
+        sheet.write_number(40, 7, 0).unwrap();
+        if changed {
+            sheet.write_string(3, 7, "新表头").unwrap();
+        }
+        book.save(&input).unwrap();
+    };
+    write_source(false);
+    let preview = match_preview(&json!({"inputPaths": [input]})).unwrap();
+    assert_eq!(preview["template"]["detection"]["headerRow"], 3);
+    assert_eq!(preview["template"]["detection"]["headerRowsCount"], 1);
+    assert_eq!(preview["template"]["headers"], json!(["日期", "凭证号", "摘要", "借方金额", "贷方金额"]));
+
+    for format in ["xlsx", "csv"] {
+        for original_order in [true, false] {
+            let output = root.path().join(format!("out-{original_order}.{format}"));
+            let mut plan = preview_position_plan(&preview);
+            plan["originalOrder"] = json!(original_order);
+            let mut params = base_params(std::slice::from_ref(&input), &output);
+            params["outputFormat"] = json!(format);
+            params["headerMatching"] = plan;
+            let result = test_merge(params, Arc::new(AtomicBool::new(false))).unwrap();
+            let rows = if format == "xlsx" {
+                read_merged_sheet(&output, "Merged")
+            } else {
+                crate::spreadsheet_input::read_rows(&output).unwrap()
+            };
+            assert_eq!(rows.len(), 3, "{format} {original_order}");
+            let tail = if original_order { 9 } else { 7 };
+            assert_eq!(rows[0].len(), tail + 1);
+            assert_eq!(rows[0][tail], "附加列 H");
+            assert_eq!(rows[1].get(tail).map(String::as_str).unwrap_or(""), "");
+            assert_eq!(rows[2][tail], "0");
+            assert!(result["warnings"].as_array().unwrap().iter().any(|warning|
+                warning.as_str().unwrap().contains("有数据的列：H")));
+        }
+    }
+
+    write_source(true);
+    for format in ["xlsx", "csv"] {
+        let output = root.path().join(format!("changed.{format}"));
+        let mut params = base_params(std::slice::from_ref(&input), &output);
+        params["outputFormat"] = json!(format);
+        params["headerMatching"] = preview_position_plan(&preview);
+        let error = test_merge(params, Arc::new(AtomicBool::new(false))).unwrap_err();
+        assert_eq!(error.code, "HEADER_PLAN_STALE", "{format}");
+        assert!(!output.exists());
+    }
 }
 
 #[test]

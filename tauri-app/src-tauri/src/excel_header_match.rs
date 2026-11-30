@@ -577,6 +577,8 @@ fn delete_alias_at(path: &std::path::Path, source: &str, target: &str) -> Vec<(S
 pub(crate) struct HeaderMatchingPlan {
     pub template_path: String,
     pub template_headers: Vec<String>,
+    #[serde(default)]
+    pub original_order: bool,
     /// 勾选「记住本次手动对应关系」时携带的人工配对，合并成功后写入对照表。
     #[serde(default)]
     pub remember_aliases: Vec<(String, String)>,
@@ -635,6 +637,9 @@ pub(crate) fn validate_plan(plan: &HeaderMatchingPlan) -> Result<(), AppError> {
                     "映射的源列超出 {} 的表头范围。",
                     assignment.path
                 )));
+            }
+            if plan.original_order && (column.discard || column.target != Some(column.source)) {
+                return Err(plan_error("按原列顺序导出时，源列必须对应同一列位。"));
             }
             if let Some(target) = column.target {
                 if target >= template_len || !taken.insert(target) {
@@ -851,6 +856,7 @@ mod tests {
         let plan = HeaderMatchingPlan {
             template_path: "a.xlsx".into(),
             template_headers: vec!["日期".into()],
+            original_order: false,
             remember_aliases: vec![],
             assignments: vec![FileAssignment {
                 path: "b.xlsx".into(),

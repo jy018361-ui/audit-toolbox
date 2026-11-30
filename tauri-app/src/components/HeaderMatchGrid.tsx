@@ -36,6 +36,7 @@ export type HeaderMatchPreview = {
 export type HeaderMatchingPlanJson = {
   templatePath: string;
   templateHeaders: string[];
+  originalOrder?: boolean;
   rememberAliases: [string, string][];
   assignments: {
     path: string;
@@ -650,6 +651,7 @@ export function HeaderMatchGrid(props: {
     props.onConfirm({
       templatePath: preview.template.path,
       templateHeaders,
+      originalOrder: true,
       rememberAliases: [],
       assignments: rows.map((state) => ({
         path: state.path,

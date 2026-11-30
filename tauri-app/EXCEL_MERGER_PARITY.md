@@ -1,5 +1,11 @@
 # Excel 批量合并迁移差异记录
 
+## 2026-11-30：有界预览和导出复核的列宽一致性
+
+- 工作簿预览忽略只有格式的尾列，保留中间空列和预览正文中有值的列。导出仅按确认列位复核表头，列名变化或确认范围之外新增真实表头仍中止。
+- 纵向匹配导出在写表头前检查工作簿正文的附加列。按原列顺序导出时沿用物理列位，调整后导出时按来源独立保留。结果提示来源和原始列字母，XLSX 匹配日志记录保留依据。无表头原样页出现未计划列仍需重新复核。
+- 回归命令为 `cargo test --manifest-path src-tauri/Cargo.toml --lib excel_merger:: -- --test-threads=1` 和 `npx vitest run src/components/HeaderMatchGrid.test.tsx`。原件使用 `MERGER_HEADER_NATIVE_CASES` 指定序时账与卡片台账，运行 `--lib header_regression_native_special_tbje_preview_and_export -- --ignored`，逐行核对 XLSX 和 CSV 输出。
+
 ## 2026-11-26：忽略 Office 临时锁文件
 
 - 拖拽文件／目录、扫描目录及直接检查／合并请求统一排除文件名以 `~$` 开头的临时锁文件，避免将占用元数据按 XLSX 解析而报压缩结构无效；不删除或改写源锁文件。

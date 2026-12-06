@@ -40,6 +40,9 @@ it("FA 两期清单在文件名同一标题栏中调整层数，读表与匹配�
   await waitFor(() => expect(engineCall).toHaveBeenCalledWith("fa.inspect", expect.objectContaining({ beginHeaderDepth: 2, endHeaderDepth: 1 }), expect.any(String)));
   await waitFor(() => expect(screen.getAllByLabelText("表头层数")[0]).toHaveValue("2"));
   expect(screen.getAllByLabelText("表头层数")[1]).toHaveValue("1");
+  const monthsOption = { name: "当年折旧月份" };
+  expect(within(screen.getByLabelText("期初文件预览")).queryAllByRole("option", monthsOption)).toHaveLength(0);
+  expect(within(screen.getByLabelText("期末文件预览")).getAllByRole("option", monthsOption).length).toBeGreaterThan(0);
   // 两步式：第 1 步以「下一步」进入匹配与导出，「开始匹配」在第 2 步。
   expect(screen.getByRole("complementary", { name: "文件预览工作区" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /^下一步$/ }));

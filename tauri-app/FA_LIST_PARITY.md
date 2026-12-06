@@ -2,8 +2,8 @@
 
 ## 2026-12-06 · 期末当年折旧月份
 
-- 文件 2 增加选填「当年折旧月份」。本地识别常见表头，LLM 结合表头和样例复核；以 0–12 的月份数作为识别依据，区分折旧金额、累计月数及剩余月数。
-- 映射后仅在「FA List」原 N 列前插入来源月份，折旧测算区随列右移。空白保留空白，超范围值保留供复核。其余页签的数据和公式不变。
+- 文件 2 增加选填「当年折旧月份」。本地规则与 LLM 仅在列中至少有一个值、所有非空值均为 0–12 的数字时才自动映射。语义相近但不合格的列保持未映射。
+- 映射后仅在「FA List」原 N 列前插入来源月份，折旧测算区随列右移。空白保留空白。其余页签的数据和公式不变。
 - 回归：`cargo test --manifest-path src-tauri/Cargo.toml --lib current_year_dep_months`、`npx vitest run src/faListUi.test.ts src/FaSourceHeaderControls.test.tsx`。
 
 ## 2026-11-26 · 公司 ID 与费用化复核工作表

@@ -65,6 +65,9 @@ fn merge_params_subset(params: &Value) -> Map<String, Value> {
             }
         }
     }
+    if let Some(end_mapping) = out.get_mut("endMapping").and_then(Value::as_object_mut) {
+        end_mapping.remove("currentYearDepMonths");
+    }
     out
 }
 

@@ -299,9 +299,10 @@ fn inspect(params: Value) -> Result<Value, AppError> {
     );
     let mut bm = suggest_mapping(&begin);
     let mut em = suggest_mapping(&end);
+    let month_headers = validated_depreciation_month_headers(&end, is_current_year_dep_month_header);
     em.insert(
         "currentYearDepMonths".into(),
-        json!(suggest_current_year_dep_months(&end)),
+        json!(suggest_current_year_dep_months(&month_headers)),
     );
     for headers in [FA_COMPANY_CODE_HEADERS, FA_COMPANY_NAME_HEADERS] {
         if let (Some(left), Some(right)) = (
@@ -950,7 +951,7 @@ fn llm_review(params: Value, supplement: bool) -> Result<Value, AppError> {
     let system = if supplement {
         "你是固定资产审计补充清单映射复核助手。只能使用 payload.headers 中的原始列名。返回严格 JSON：{suggestions:[{role,file_side,suggested_column,confidence,action,reason}],fieldReviews:[{role,file_side,current_mapping,suggested_mapping,confidence,action,reason}],matchReview:{status,confidence,action,reasons,suggested_file1_columns,suggested_file2_columns,suggestion_reason}}。suggested_mapping 必须是 JSON 对象，例如 {\"file1\":\"新增方式\"}，禁止返回字符串。新增清单角色仅 addition_method/addition_date，file_side=file1；处置清单角色仅 disposal_method/disposal_date/disposal_orig/disposal_dep，file_side=file2。action 只能 fill/replace/clear/keep。逐项结合样例复核已有映射：相容才 keep；明显错配且有可信替代列必须 replace；明显错配但无可信替代列必须 clear。clear 必须带 file_side，并省略 suggested_column 与 suggested_mapping；不得只在 reason 中提示错误而不输出可执行调整。新增与处置各角色（新增方式/新增日期/处置方式/处置日期/处置原值/处置折旧）仅在 headers 中存在唯一可信候选列时才输出补齐建议；存在多个竞争候选时不输出建议、保持未映射，不得强行猜一个。"
     } else {
-        "你是固定资产清单字段和资产ID复核助手。只能使用 payload 中对应文件 headers 的原始列名，不得虚构。返回严格 JSON：{suggestions:[{role,file_side,suggested_column,confidence,action,reason}],fieldReviews:[{role,file_side,current_mapping,suggested_mapping,confidence,action,reason}],matchReview:{status,confidence,action,reasons,suggested_file1_columns,suggested_file2_columns,suggestion_reason}}。suggested_mapping 必须是 JSON 对象，例如 {\"file1\":\"期末原值\",\"file2\":\"资产原值\"}，禁止返回字符串或说明文字。角色仅 category/name/company_id/original_value/depreciation/date/life/residual/current_year_dep/current_year_dep_months/addition_method/addition_date；company_id 是所属公司或法人主体的代码或名称，可选，适用于两侧。结合两侧表头和样例优先使用可对应的同类标识（例如两侧公司代码或两侧公司名称）；勿将资产编号、部门、成本中心当作公司 ID；file_side 仅 file1/file2；其中 current_year_dep/current_year_dep_months/addition_method/addition_date 仅适用于 file2，禁止为 file1 建议或复核这些角色。current_year_dep_months 是来源清单中当年实际计提折旧的月份数，通常为 0 至 12；少数超范围值可保留供复核。结合表头和样例区分当年折旧金额、日期或月份序号、累计折旧月数、剩余折旧月数、使用寿命以及应计提月份。语义明确且样例大多是 0 至 12 时才能补齐；已有正确映射不能仅因个别异常值清空。action 只能 fill/replace/clear/keep。必须逐项检查 payload.file1/file2.unmappedRoles；若 headers 中存在可映射列，必须对该角色返回 action=fill 的建议，不能因两个文件表头一致、样例一致或匹配键正确就宣称全部映射正确。payload 中的 unmappedCandidates 是本地规则识别出的高可信候选，应优先复核并在合理时采用。已映射角色同样必须逐项结合 samples 核对：相容才 keep；明显错配且有可信替代列必须 replace；明显错配但无可信替代列必须 clear。clear 必须带 file_side，并省略 suggested_column 与 suggested_mapping；不得只在 reason 中提示错误而不输出可执行调整。类别列应为少量重复的分类文本；若已映射类别列的 samples 多数是 Y110、A12-3 这类短字母数字代码而非类别文字，且 headers 中存在值为类别文字的列（例如 资产类型描述），必须返回 action=replace 指向该列，不得 keep。原值/折旧应为数值，日期列为日期；寿命与残值字段按下述程序归一规则复核。payload 中的 suspectMappings 是本地规则发现的疑似错配，必须优先复核。只有所有已映射及未映射角色均已检查且确实无需调整时，才返回空数组并令 matchReview.action=keep。可选角色（公司 ID/开始使用日期/使用寿命/残值率/本年折旧/当年折旧月份/新增方式/新增日期）仅在 headers 中存在唯一可信候选列时才输出补齐建议；存在多个竞争候选时不输出建议、保持未映射，不得强行猜一个。"
+        "你是固定资产清单字段和资产ID复核助手。只能使用 payload 中对应文件 headers 的原始列名，不得虚构。返回严格 JSON：{suggestions:[{role,file_side,suggested_column,confidence,action,reason}],fieldReviews:[{role,file_side,current_mapping,suggested_mapping,confidence,action,reason}],matchReview:{status,confidence,action,reasons,suggested_file1_columns,suggested_file2_columns,suggestion_reason}}。suggested_mapping 必须是 JSON 对象，例如 {\"file1\":\"期末原值\",\"file2\":\"资产原值\"}，禁止返回字符串或说明文字。角色仅 category/name/company_id/original_value/depreciation/date/life/residual/current_year_dep/current_year_dep_months/addition_method/addition_date；company_id 是所属公司或法人主体的代码或名称，可选，适用于两侧。结合两侧表头和样例优先使用可对应的同类标识（例如两侧公司代码或两侧公司名称）；勿将资产编号、部门、成本中心当作公司 ID；file_side 仅 file1/file2；其中 current_year_dep/current_year_dep_months/addition_method/addition_date 仅适用于 file2，禁止为 file1 建议或复核这些角色。current_year_dep_months 是来源清单中当年实际计提折旧的月份数，必须来自 validatedDepMonthHeaders 中的列，这些列的非空值已经逐行校验为 0 至 12 的数字。结合表头和样例区分当年折旧金额、日期或月份序号、累计折旧月数、剩余折旧月数、使用寿命以及应计提月份。仅当列含义明确且在该清单内时才能补齐或替换，否则保持未映射。action 只能 fill/replace/clear/keep。必须逐项检查 payload.file1/file2.unmappedRoles；若 headers 中存在可映射列，必须对该角色返回 action=fill 的建议，不能因两个文件表头一致、样例一致或匹配键正确就宣称全部映射正确。payload 中的 unmappedCandidates 是本地规则识别出的高可信候选，应优先复核并在合理时采用。已映射角色同样必须逐项结合 samples 核对：相容才 keep；明显错配且有可信替代列必须 replace；明显错配但无可信替代列必须 clear。clear 必须带 file_side，并省略 suggested_column 与 suggested_mapping；不得只在 reason 中提示错误而不输出可执行调整。类别列应为少量重复的分类文本；若已映射类别列的 samples 多数是 Y110、A12-3 这类短字母数字代码而非类别文字，且 headers 中存在值为类别文字的列（例如 资产类型描述），必须返回 action=replace 指向该列，不得 keep。原值/折旧应为数值，日期列为日期；寿命与残值字段按下述程序归一规则复核。payload 中的 suspectMappings 是本地规则发现的疑似错配，必须优先复核。只有所有已映射及未映射角色均已检查且确实无需调整时，才返回空数组并令 matchReview.action=keep。可选角色（公司 ID/开始使用日期/使用寿命/残值率/本年折旧/当年折旧月份/新增方式/新增日期）仅在 headers 中存在唯一可信候选列时才输出补齐建议；存在多个竞争候选时不输出建议、保持未映射，不得强行猜一个。"
     };
     // 全量检查，只输出调整项，避免几十条 keep 和重复建议拖慢生成。
     let key_instruction = if supplement { "" } else { "公司名称、企业名称、单位名称等表头自动识别为现有资产ID角色，不是独立字段角色，不需要重复编号等前置条件。不得因为含公司或名称就排除这些 ID 列。资产ID可多列，保留其他已有ID列；需要补充公司名称 ID 列时在 matchReview 中返回两侧对应的 suggested_file1_columns/suggested_file2_columns。" };
@@ -1600,21 +1601,14 @@ fn llm_review_item_is_applicable(item: &mut Value, supplement: bool, payload: &V
         if !llm_item_targets(item, "current_year_dep_months", "file2") {
             return false;
         }
-        let suggested = item.get("suggested_column").and_then(Value::as_str)
-            .or_else(|| item.get("suggested_mapping")?.get("file2")?.as_str());
-        if let Some(column) = suggested {
-            let header = normalize_header(column);
-            if matches!(header.as_str(), "本年折旧" | "本期折旧" | "当年折旧" | "currentyeardepreciation")
-                || ["累计", "剩余", "应计提", "使用寿命", "折旧额", "折旧金额", "accumulated", "remaining", "amount"]
-                    .iter().any(|term| header.contains(term))
-            {
-                return false;
-            }
-            let values = payload["file2"]["samples"][column].as_array();
-            return plausible_depreciation_month_samples(
-                values.into_iter().flatten().filter_map(Value::as_str),
-            );
-        }
+        let suggestions = [
+            item.get("suggested_column").and_then(Value::as_str),
+            item.get("suggested_mapping").and_then(|mapping| mapping.get("file2")).and_then(Value::as_str),
+        ];
+        return suggestions.into_iter().flatten().all(|column| {
+            payload["file2"]["validatedDepMonthHeaders"].as_array()
+                .is_some_and(|headers| headers.iter().any(|header| header.as_str() == Some(column)))
+        });
     }
     true
 }
@@ -1729,6 +1723,21 @@ fn main_llm_side_payload(
 ) -> Value {
     let suggested = suggest_mapping(table);
     let samples = review_sample_columns(table);
+    let month_headers = if include_file2_only {
+        validated_depreciation_month_headers(table, |header| {
+            let name = normalize_header(header);
+            let has_conflicting_meaning = matches!(
+                name.as_str(), "本年折旧" | "本期折旧" | "当年折旧" | "currentyeardepreciation"
+            ) || ["累计", "剩余", "应计提", "使用寿命", "折旧额", "折旧金额", "accumulated", "remaining", "amount"]
+                .iter().any(|term| name.contains(term));
+            !has_conflicting_meaning && samples.get(header).and_then(Value::as_array)
+                .is_some_and(|values| !values.is_empty() && values.iter().all(|value| {
+                    value.as_str().is_some_and(is_valid_depreciation_month_value)
+                }))
+        })
+    } else {
+        Vec::new()
+    };
     let date_payload = json!({"file2": {"headers": table.headers, "samples": samples}});
     let shared_date = llm_single_shared_date_column(&date_payload, "file2");
     let roles = [
@@ -1763,7 +1772,7 @@ fn main_llm_side_payload(
         let column = if matches!(role, "date" | "addition_date") {
             shared_date.as_deref().or_else(|| suggested.get(mapping_key).and_then(Value::as_str))
         } else if role == "current_year_dep_months" {
-            suggest_current_year_dep_months(table)
+            suggest_current_year_dep_months(&month_headers)
         } else {
             suggested.get(mapping_key).and_then(Value::as_str)
         };
@@ -1778,6 +1787,7 @@ fn main_llm_side_payload(
         "keys": keys,
         "unmappedRoles": unmapped_roles,
         "unmappedCandidates": unmapped_candidates,
+        "validatedDepMonthHeaders": month_headers,
     })
 }
 fn supplement_llm_payload(params: &Value) -> Result<Value, AppError> {
@@ -2132,6 +2142,12 @@ fn export(
     let merge_started = std::time::Instant::now();
     let (result, params, merge_label) = match crate::fa_merge_snapshot::load(&params) {
         Some(mut loaded) => {
+            // 期末月份只是导出列，使用本次映射读取快照中已保留的原始数据。
+            if let Some(header) = mapped_header_ref(&params, 2, "currentYearDepMonths") {
+                loaded.effective_params["endMapping"]["currentYearDepMonths"] = json!(header);
+            } else if let Some(mapping) = loaded.effective_params.get_mut("endMapping").and_then(Value::as_object_mut) {
+                mapping.remove("currentYearDepMonths");
+            }
             let hint = if loaded.matches_current {
                 ""
             } else {
@@ -2637,45 +2653,77 @@ pub(crate) fn table_inspection(table: &Table) -> Value {
 }
 
 fn parse_depreciation_months(raw: &str) -> Option<f64> {
-    let text = raw.trim();
-    let number = text.strip_suffix("个月").or_else(|| text.strip_suffix('月')).unwrap_or(text);
-    number.trim().parse::<f64>().ok().filter(|value| value.is_finite())
+    raw.trim().parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-fn plausible_depreciation_month_samples<'a>(values: impl Iterator<Item = &'a str>) -> bool {
-    let mut valid = 0;
-    let mut invalid = 0;
-    for value in values.map(str::trim).filter(|value| {
-        !matches!(*value, "" | "-" | "—" | "/" | "无" | "不适用") && !value.eq_ignore_ascii_case("N/A")
-    }) {
-        if parse_depreciation_months(value).is_some_and(|number| (0.0..=12.0).contains(&number)) {
-            valid += 1;
-        } else {
-            invalid += 1;
+fn is_valid_depreciation_month_value(value: &str) -> bool {
+    parse_depreciation_months(value).is_some_and(|number| (0.0..=12.0).contains(&number))
+}
+
+fn is_current_year_dep_month_header(header: &str) -> bool {
+    let normalized = normalize_header(header);
+    let header = normalized.strip_suffix('月')
+        .filter(|stem| stem.ends_with("月份") || stem.ends_with("月数"))
+        .unwrap_or(&normalized);
+    matches!(
+        header,
+        FA_CURRENT_YEAR_DEP_MONTHS_HEADER | "本年折旧月份" | "本期折旧月份"
+            | "当年折旧月数" | "本年折旧月数" | "本期折旧月数"
+            | "当年已计提折旧月数" | "本年已计提折旧月数" | "本年已计提折旧月份"
+            | "当年已计提折旧月份" | "本年实际折旧月份" | "当年实际折旧月份"
+            | "currentyeardepreciationmonths" | "ytddepreciationmonths" | "depreciationmonthsytd"
+    )
+}
+
+fn suggest_current_year_dep_months<'a>(headers: &[&'a str]) -> Option<&'a str> {
+    let mut candidates = headers.iter().copied().filter(|header| is_current_year_dep_month_header(header));
+    let header = candidates.next()?;
+    candidates.next().is_none().then_some(header)
+}
+
+fn validated_depreciation_month_headers(
+    table: &Table,
+    is_candidate: impl Fn(&str) -> bool,
+) -> Vec<&str> {
+    let mut candidates = table.headers.iter().enumerate().filter_map(|(index, header)| {
+        is_candidate(header).then_some((index, false))
+    }).collect::<BTreeMap<_, _>>();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let indexes = candidates.keys().copied().collect::<HashSet<_>>();
+    let mut check_row = |row: &[String]| {
+        candidates.retain(|&index, seen| {
+            let value = cell(row, index);
+            if value.trim().is_empty() {
+                return true;
+            }
+            *seen = true;
+            is_valid_depreciation_month_value(value)
+        });
+    };
+    if table.rows.len() >= table.row_count {
+        for row in &table.rows {
+            check_row(row);
+        }
+    } else {
+        let cancel = AtomicBool::new(false);
+        let sheet = table.sheet.as_deref().unwrap_or("CSV");
+        let visitor = |row: Vec<String>, physical| {
+            if physical >= table.header_row + table.header_depth {
+                check_row(&row);
+            }
+            Ok(())
+        };
+        let scanned = match crate::disk_table::DiskTable::cached_fa(&table.path, sheet, table.header_row, table.header_depth) {
+            Some(cached) => cached.visit_columns(&indexes, &cancel, visitor),
+            None => crate::disk_table::for_each_source_row_projected(&table.path, sheet, &indexes, &cancel, visitor),
+        };
+        if scanned.is_err() {
+            return Vec::new();
         }
     }
-    valid > invalid
-}
-
-fn suggest_current_year_dep_months(table: &Table) -> Option<&str> {
-    let mut candidates = table.headers.iter().enumerate().filter(|&(index, header)| {
-        let header = normalize_header(header);
-        let header = header.strip_suffix('月')
-            .filter(|stem| stem.ends_with("月份") || stem.ends_with("月数"))
-            .unwrap_or(&header);
-        matches!(
-            header,
-            FA_CURRENT_YEAR_DEP_MONTHS_HEADER | "本年折旧月份" | "本期折旧月份"
-                | "当年折旧月数" | "本年折旧月数" | "本期折旧月数"
-                | "当年已计提折旧月数" | "本年已计提折旧月数" | "本年已计提折旧月份"
-                | "当年已计提折旧月份" | "本年实际折旧月份" | "当年实际折旧月份"
-                | "currentyeardepreciationmonths" | "ytddepreciationmonths" | "depreciationmonthsytd"
-        ) && plausible_depreciation_month_samples(
-            table.rows.iter().map(|row| cell(row, index)).filter(|value| !value.trim().is_empty()).take(5),
-        )
-    });
-    let (_, header) = candidates.next()?;
-    candidates.next().is_none().then_some(header.as_str())
+    candidates.into_iter().filter_map(|(index, seen)| seen.then_some(table.headers[index].as_str())).collect()
 }
 
 pub(crate) fn suggest_mapping(table: &Table) -> Map<String, Value> {
@@ -8923,7 +8971,7 @@ mod tests {
     }
 
     #[test]
-    fn current_year_dep_months_are_suggested_only_for_closing_with_plausible_samples() {
+    fn current_year_dep_months_are_suggested_only_for_closing() {
         let dir = tempfile::tempdir().unwrap();
         let p = params(dir.path());
         let source = "卡片编号,本年折旧月数(月),折旧期内已提期数,累计折旧月数,本年折旧,折旧期数年度\nA1,12,12,9,10,36\nA2,0,3,5,8,48\n";
@@ -8950,9 +8998,42 @@ mod tests {
             payload,
             false,
         );
-        let applied = llm["autoApplied"].as_array().unwrap();
+        let applied = llm["autoApplied"].as_array().unwrap().iter()
+            .filter(|item| item["role"] == "current_year_dep_months").collect::<Vec<_>>();
         assert_eq!(applied.len(), 1);
         assert_eq!(applied[0]["suggested_column"], "折旧期内已提期数");
+    }
+
+    #[test]
+    fn current_year_dep_months_decline_a_column_with_any_invalid_nonblank_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = params(dir.path());
+        p["endHeaderRow"] = json!(1);
+        p["endHeaderDepth"] = json!(1);
+        let mut source = "卡片编号,本年折旧月数,当年折旧月份\n".to_owned();
+        for index in 0..8 {
+            source.push_str(&format!("A{index},12,0\n"));
+        }
+        source.push_str("A8,13,12个月\n");
+        fs::write(p["endPath"].as_str().unwrap(), source).unwrap();
+        let inspected = inspect(p.clone()).unwrap();
+        assert!(inspected["suggestedMapping"]["end"]["currentYearDepMonths"].is_null());
+        let table = review_table(&p, "end").unwrap();
+        let mut prefix = Table::clone(&table);
+        prefix.rows.truncate(2);
+        let closing = main_llm_side_payload(&prefix, None, None, true);
+        assert_eq!(closing["validatedDepMonthHeaders"], json!([]));
+        let llm = finalize_llm_review(
+            json!({"suggestions": [
+                {"role":"current_year_dep_months","file_side":"file2","suggested_column":"本年折旧月数","confidence":0.99,"action":"fill"},
+                {"role":"current_year_dep_months","file_side":"file2","suggested_column":"当年折旧月份","confidence":0.99,"action":"fill"}
+            ]}),
+            json!({"file2":closing}),
+            false,
+        );
+        for field in ["autoApplied", "fieldReviews"] {
+            assert!(!llm[field].as_array().unwrap().iter().any(|item| item["role"] == "current_year_dep_months"));
+        }
     }
 
     #[test]
@@ -8962,7 +9043,7 @@ mod tests {
         fs::write(
             p["endPath"].as_str().unwrap(),
             "卡片编号,资产类别,资产名称,原值,累计折旧,使用寿命,残值,入账开始日期,本年折旧,当年折旧月份\n\
-             A1,设备,维修配件,100,40,12,5,2025-01-01,20,10个月\n\
+             A1,设备,维修配件,100,40,12,5,2025-01-01,20,10\n\
              A3,设备,仪表,80,8,48,4,2025-01-01,8,\n\
              A4,设备,终端,80,8,48,4,2025-01-01,8,13\n\
              A5,设备,模具,80,0,48,4,2025-01-01,0,0\n",
@@ -8978,6 +9059,9 @@ mod tests {
             let output = dir.path().join(format!("已映射-{force_disk}.xlsx"));
             p["outputPath"] = json!(output);
             p["__forceDisk"] = json!(force_disk);
+            if force_disk {
+                test_preview(p.clone()).unwrap();
+            }
             test_export(p.clone()).unwrap();
             let mut original = open_workbook_auto(&baseline).unwrap();
             let mut exported = open_workbook_auto(output).unwrap();

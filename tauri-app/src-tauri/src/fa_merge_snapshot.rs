@@ -44,6 +44,7 @@ const MERGE_PARAM_FIELDS: &[&str] = &[
     "endDepreciation",
     "removeSpaces",
     "caseSensitive",
+    "handleDuplicates",
 ];
 
 pub(crate) struct LoadedSnapshot {

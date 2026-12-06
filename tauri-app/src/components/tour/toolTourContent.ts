@@ -75,7 +75,7 @@ export const TOOL_TOUR_SCRIPTS: Record<string, ToolTourScript> = {
     prepareTargeted: true,
     flow: "只有两步：第 1 步上传两期清单、核对匹配键后执行匹配；第 2 步直接生成对比底稿。",
     result:
-      "一个 Excel 两页：第 1 页是两期折旧政策对比（类别/寿命/残值率、判断结果与影响金额），第 2 页是税法最低折旧年限参考。",
+      "一个 Excel 包含两期折旧政策对比及税法最低折旧年限参考。两期均映射公司 ID 且识别到多个主体时，自动生成分主体折旧政策对比。",
     suppressGenericHints: true,
   },
 

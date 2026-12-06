@@ -150,6 +150,7 @@ export function normalizeFaSuggestedMapping(
 // LLM 复核采用"先改后核"：判断该改就直接改，用户在变更清单里看到改前改后，
 // 不认可再逐条撤销。以下逻辑负责算出改动结果和这份清单。
 export const FA_LLM_ROLE_MAP: Record<string, string> = {
+  company_id: "companyId",
   original_value: "originalValue",
   depreciation: "depreciation",
   category: "category",

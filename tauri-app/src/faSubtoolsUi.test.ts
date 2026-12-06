@@ -64,12 +64,14 @@ describe("FA 子工具角色表与缺失检查", () => {
     };
     // 期初：开始日期/寿命/残值率未映射要提醒；本年折旧/新增组不出现在该侧。
     expect(policyMissingOptionalRoles("begin", sparse)).toEqual([
+      "公司 ID（名称或代码）",
       "开始使用日期",
       "使用寿命",
       "残值率",
     ]);
     // 期末：政策比较实际使用的选填集；新增方式/日期不提示也不进入下拉。
     expect(policyMissingOptionalRoles("end", sparse)).toEqual([
+      "公司 ID（名称或代码）",
       "开始使用日期",
       "使用寿命",
       "残值率",
@@ -77,6 +79,7 @@ describe("FA 子工具角色表与缺失检查", () => {
     ]);
     const full = {
       ...sparse,
+      companyId: "公司名称",
       startDate: "开始日期",
       life: "寿命",
       residualRate: "残值率",
@@ -88,6 +91,7 @@ describe("FA 子工具角色表与缺失检查", () => {
 
   it("政策对比角色表排除不参与比较的新增方式和新增日期", () => {
     expect(POLICY_MAPPING_ROLES).toEqual([
+      ["companyId", "公司 ID（名称或代码）"],
       ["category", "资产类别"],
       ["name", "资产名称"],
       ["originalValue", "原值"],

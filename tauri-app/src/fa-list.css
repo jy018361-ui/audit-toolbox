@@ -30,6 +30,42 @@
 .fa-list-shell .fa-supplement-side {
   min-width: 0;
 }
+.fa-list-shell .fa-step-heading {
+  display: contents;
+}
+.fa-list-shell .fa-match-header,
+.fa-list-shell .fa-match-header .fa-step-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+}
+.fa-list-shell .fa-match-header [data-slot="card-title"] {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-strong);
+}
+.fa-list-shell .fa-match-header .actions {
+  margin-inline-start: auto;
+}
+.fa-list-shell .fa-match-content,
+.fa-list-shell .fa-match-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.fa-list-shell .fa-match-section {
+  border-top: 1px solid var(--border-soft);
+  padding-top: var(--sp-4);
+}
+.fa-list-shell .fa-match-section > h3 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.fa-list-shell .fa-match-header > .actions,
+.fa-list-shell .fa-match-content > :is(.error-box, .job-progress, .fa-next-choice, .result-card),
+.fa-list-shell .fa-match-section > :is(.actions, .form-grid, .fa-llm-review) {
+  margin-block: 0;
+}
 .fa-list-shell .fa-match-metrics {
   display: flex;
   flex-wrap: wrap;
@@ -40,15 +76,11 @@
   color: var(--ink-strong);
   font-variant-numeric: tabular-nums;
 }
-.fa-list-shell .fa-supplement-side .fa-side-title {
-  margin-bottom: var(--sp-3);
-}
 .fa-list-shell .fa-supplement-file-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--sp-2);
-  margin-top: var(--sp-2);
 }
 .fa-list-shell .fa-supplement-file-actions span {
   color: var(--text-muted);

@@ -286,29 +286,34 @@ describe("FA LLM 复核先改后核", () => {
     ]);
   });
 
-  it("忽略 LLM 对文件1的本年折旧、新增方式和新增日期建议", () => {
+  it("忽略 LLM 对文件1的当年折旧、新增方式和新增日期建议", () => {
     const plan = planFaLlmChanges({
       ...baseInput,
       beginMapping: {
         ...baseInput.beginMapping,
         currentYearDep: "旧本年折旧",
+        currentYearDepMonths: "旧折旧月数",
         additionMethod: "旧新增方式",
         additionDate: "旧新增日期",
       },
       autoApplied: [
         { role: "current_year_dep", file_side: "file1", suggested_column: "本年折旧" },
+        { role: "current_year_dep_months", file_side: "file1", suggested_column: "当年折旧月份" },
         { role: "addition_method", file_side: "file1", suggested_column: "资产来源" },
         { role: "addition_date", file_side: "file1", suggested_column: "资本化日期" },
       ],
       fieldReviews: [
         { role: "current_year_dep", suggested_mapping: { file1: "本年折旧", file2: "本年至今折旧" }, confidence: 0.95 },
+        { role: "current_year_dep_months", suggested_mapping: { file2: "本年折旧月数" }, confidence: 0.95 },
       ],
     });
     expect(plan.beginMapping.currentYearDep).toBeUndefined();
+    expect(plan.beginMapping.currentYearDepMonths).toBeUndefined();
     expect(plan.beginMapping.additionMethod).toBeUndefined();
     expect(plan.beginMapping.additionDate).toBeUndefined();
     expect(plan.endMapping.currentYearDep).toBe("本年至今折旧");
-    expect(plan.changes.map((item) => item.id)).toEqual(["end.currentYearDep"]);
+    expect(plan.endMapping.currentYearDepMonths).toBe("本年折旧月数");
+    expect(plan.changes.map((item) => item.id)).toEqual(["end.currentYearDep", "end.currentYearDepMonths"]);
     expect(plan.pending).toEqual([]);
   });
   it("政策对比只展示并应用下拉框提供的角色", () => {
@@ -791,6 +796,7 @@ describe("字段映射角色按文件侧过滤", () => {
     ["category", "资产类别"],
     ["originalValue", "原值"],
     ["currentYearDep", "本年折旧"],
+    ["currentYearDepMonths", "当年折旧月份"],
     ["additionMethod", "新增方式"],
     ["additionDate", "新增日期"],
   ] as const;
@@ -829,6 +835,7 @@ describe("字段映射角色按文件侧过滤", () => {
     expect(
       faMissingOptionalRoles("end", roles, required, {
         currentYearDep: "本年折旧额",
+        currentYearDepMonths: "本年折旧月数",
         additionMethod: "   ",
         additionDate: "新增日",
       }),

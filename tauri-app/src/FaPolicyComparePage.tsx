@@ -104,8 +104,8 @@ type PolicyDraft = {
 let faPolicyDraftCache: PolicyDraft | undefined;
 
 /// 折旧政策对比：期初+期末两份清单（上传、匹配键、映射与 LLM 复核全部复用
-/// FA 主工具的 fa.inspect / fa.review），导出单工作簿两页：带 LLM 税法年限分析的
-/// 折旧政策对比 + 税法最低折旧年限参考。
+/// FA 主工具的 fa.inspect / fa.review）。工作簿包含整体政策对比、税法年限参考，
+/// 识别到多主体时另附分主体政策对比。
 export function FaPolicyComparePage({ tool }: { tool: ToolManifest }) {
   const draft = faPolicyDraftCache;
   // 草稿缓存非空说明本页此前有现场：登记后不参与 LRU 淘汰，
@@ -1065,9 +1065,7 @@ export function FaPolicyComparePage({ tool }: { tool: ToolManifest }) {
                   />
                 </Field>
                 <p className="hint">
-                  导出为一个 Excel：第 1
-                  页折旧政策对比（含 LLM 判断的税法资产类别、最低年限及风险结论），
-                  第 2 页税法最低折旧年限参考。
+                  导出折旧政策对比和税法最低折旧年限参考。两期均映射公司 ID 且识别到多个主体时，自动生成分主体折旧政策对比。
                 </p>
                 <div className="actions" data-button-size="default">
                   <Button

@@ -93,6 +93,7 @@ pub(super) fn merge(
     cancel: &AtomicBool,
     begin_keys: Vec<String>,
     end_keys: Vec<String>,
+    by_company: bool,
 ) -> Result<MergeResult, AppError> {
     let begin_path = required_path(params, "beginPath")?;
     let end_path = required_path(params, "endPath")?;
@@ -144,6 +145,7 @@ pub(super) fn merge(
         .unwrap_or(true);
     for (side, table, input, keys) in [(1, &begin, &b, &begin_keys), (2, &end, &e, &end_keys)] {
         let indices = key_indexes(table, keys);
+        let company = policy_company_key(table, params, side, by_company)?;
         let life_header = mapped_header(params, side, "life");
         let life_index = life_header
             .as_ref()
@@ -158,12 +160,8 @@ pub(super) fn merge(
             let mut row = row.to_vec();
             row.resize(table.headers.len(), String::new());
             row.truncate(table.headers.len());
-            let mut key = row_key(&row, &indices, remove, sensitive);
+            let key = match_row_key(&row, &indices, company, remove, sensitive, &mut blanks);
             let display = legacy_row_key(&row, &indices, remove, sensitive);
-            if key.replace("|||", "").is_empty() {
-                blanks += 1;
-                key = format!("__BLANK__{blanks:012}");
-            }
             if let (Some(i), Some(h)) = (life_index, life_header.as_ref()) {
                 if let Some(v) = parse_life_cell(cell(&row, i)).filter(|v| !v.is_nan()) {
                     tx.execute(
@@ -278,8 +276,10 @@ pub(super) fn merge(
         unmatched_disposal: Vec::new(),
     };
     cleanup.armed = false;
-    add_change_columns(&mut result, params, cancel)?;
-    apply_supplements(&mut result, params, cancel)?;
+    if !by_company {
+        add_change_columns(&mut result, params, cancel)?;
+        apply_supplements(&mut result, params, cancel)?;
+    }
     Ok(result)
 }
 

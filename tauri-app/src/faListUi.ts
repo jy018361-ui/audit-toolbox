@@ -150,6 +150,7 @@ export function normalizeFaSuggestedMapping(
 // LLM 复核采用"先改后核"：判断该改就直接改，用户在变更清单里看到改前改后，
 // 不认可再逐条撤销。以下逻辑负责算出改动结果和这份清单。
 export const FA_LLM_ROLE_MAP: Record<string, string> = {
+  company_id: "companyId",
   original_value: "originalValue",
   depreciation: "depreciation",
   category: "category",
@@ -158,13 +159,15 @@ export const FA_LLM_ROLE_MAP: Record<string, string> = {
   life: "life",
   residual: "residualRate",
   current_year_dep: "currentYearDep",
+  current_year_dep_months: "currentYearDepMonths",
   addition_method: "additionMethod",
   addition_date: "additionDate",
 };
-// 这三个字段描述本期/新增信息，只属于文件2（期末）。文件1即使列名相似也
+// 这些字段描述本期/新增信息，只属于文件2（期末）。文件1即使列名相似也
 // 不参与映射，避免脚本或 LLM 的旧建议重新把它们写回期初侧。
 export const FA_FILE2_ONLY_MAPPING_KEYS = new Set([
   "currentYearDep",
+  "currentYearDepMonths",
   "additionMethod",
   "additionDate",
 ]);

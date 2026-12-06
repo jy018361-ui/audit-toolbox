@@ -64,6 +64,7 @@ export const depMissingOptionalRoles = (mapping: FaMappingLike): string[] =>
 /// 新增清单口径，不参与折旧政策比较；把它们放进选填提示却又按识别结果隐藏
 /// 下拉，会形成“提示缺失但无法选择”的循环，因此从本子工具角色表中移除。
 export const POLICY_MAPPING_ROLES: [string, string][] = [
+  ["companyId", "公司 ID（名称或代码）"],
   ["category", "资产类别"],
   ["name", "资产名称"],
   ["originalValue", "原值"],

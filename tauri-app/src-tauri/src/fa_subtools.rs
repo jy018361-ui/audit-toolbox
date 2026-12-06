@@ -626,7 +626,7 @@ fn earlier_start_date(mapped: &str, use_start: &str) -> String {
     }
 }
 
-/// `fa.policy_export`：期初+期末合并 → 单工作簿两页（折旧政策对比 + 税法参考）。
+/// `fa.policy_export`：期初与期末政策对比、按需分主体对比及税法参考。
 /// 匹配、映射与"折旧期间"的对比逻辑全部走 fa.rs 同一条代码路径；两表检查与
 /// LLM 字段复核由前端复用 `fa.inspect` / `fa.review`；税法类别判断在 worker 内
 /// 对聚合后的政策行执行，避免把整张期末卡片发送给模型。
@@ -640,7 +640,7 @@ fn policy_export(
     let result = fa::merge(&params, progress, &cancel)?;
     pause.wait()?;
     fa::check_cancel(&cancel)?;
-    progress("analyze", 3, 5, "正在分析税法最低折旧年限");
+    progress("analyze", 3, 5, "正在对比两期折旧政策并分析税法最低折旧年限");
     let prepared = prepare_policy_export(&result, &params, &cancel, pause)?;
     pause.wait()?;
     fa::check_cancel(&cancel)?;
@@ -657,6 +657,7 @@ fn policy_export(
         "折旧政策对比",
         &prepared,
     )?;
+    write_company_depreciation_period_sheet(&mut wb, &params, &header, &cancel, &prepared)?;
     result.rows.check()?;
     fa::check_cancel(&cancel)?;
     write_tax_reference_sheet(&mut wb, &header)?;
@@ -727,14 +728,38 @@ pub(crate) struct PolicyTaxAnalysis {
 pub(crate) struct PreparedPolicyExport {
     pub(crate) base_rows: Vec<Vec<String>>,
     pub(crate) tax: PolicyTaxAnalysis,
+    pub(crate) company_rows: Option<Vec<Vec<String>>>,
 }
+
+pub(crate) const COMPANY_POLICY_SHEET: &str = "分主体折旧政策对比";
 
 pub(crate) fn prepare_policy_export(result: &fa::MergeResult, params: &Value, cancel: &AtomicBool, pause: &PauseCheckpoint) -> Result<PreparedPolicyExport, AppError> {
     fa::check_cancel(cancel)?;
-    let base_rows = fa::build_depreciation_period(result, params)?;
+    let mut base_rows = fa::build_depreciation_period(result, params)?;
     result.rows.check()?;
-    let tax = build_policy_tax_analysis(&base_rows, params, cancel, pause)?;
-    Ok(PreparedPolicyExport { base_rows, tax })
+    let companies = fa::build_company_depreciation_period(result, params, cancel, pause)?;
+    // 两页共享税法类别判断，交给模型的仍然只有去重后的期末资产类别。
+    let overall_count = base_rows.len();
+    let company_ids = companies.map(|rows| {
+        rows.into_iter().map(|mut row| {
+            let company = row.remove(0);
+            base_rows.push(row);
+            company
+        }).collect::<Vec<_>>()
+    });
+    let mut tax = build_policy_tax_analysis(&base_rows, params, cancel, pause)?;
+    let company_rows = company_ids.map(|ids| {
+        ids.into_iter()
+            .zip(base_rows.split_off(overall_count))
+            .zip(tax.rows.split_off(overall_count))
+            .map(|((id, mut row), tax_row)| {
+                row.insert(0, id);
+                row.extend(tax_row);
+                row
+            })
+            .collect()
+    });
+    Ok(PreparedPolicyExport { base_rows, tax, company_rows })
 }
 
 const DEFAULT_TAX_RULE_INDEX: usize = 2;
@@ -906,14 +931,42 @@ pub(crate) fn write_depreciation_period_tax_sheet(
                 .unwrap_or_else(|| vec![String::new(), String::new(), String::new()]),
         );
     }
+    write_policy_sheet(wb, params, header, cancel, sheet_name, &rows, false)
+}
+
+pub(crate) fn write_company_depreciation_period_sheet(
+    wb: &mut Workbook,
+    params: &Value,
+    header: &Format,
+    cancel: &AtomicBool,
+    prepared: &PreparedPolicyExport,
+) -> Result<(), AppError> {
+    if let Some(rows) = &prepared.company_rows {
+        write_policy_sheet(wb, params, header, cancel, COMPANY_POLICY_SHEET, rows, true)?;
+    }
+    Ok(())
+}
+
+fn write_policy_sheet(
+    wb: &mut Workbook,
+    params: &Value,
+    header: &Format,
+    cancel: &AtomicBool,
+    sheet_name: &str,
+    rows: &[Vec<String>],
+    by_company: bool,
+) -> Result<(), AppError> {
     let mut headers = fa::depreciation_period_headers(params);
+    if by_company {
+        headers.insert(0, "主体".into());
+    }
     let first_tax_column = headers.len();
     headers.extend(POLICY_TAX_HEADERS.iter().map(|value| (*value).to_owned()));
     fa::write_string_sheet_labelled(
         wb,
         sheet_name,
         &headers.iter().map(String::as_str).collect::<Vec<_>>(),
-        &rows,
+        rows,
         header,
         None,
         Some(cancel),

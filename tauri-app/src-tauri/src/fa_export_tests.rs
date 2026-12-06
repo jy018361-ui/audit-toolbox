@@ -2,6 +2,131 @@ use super::*;
 use std::cell::Cell;
 
 #[test]
+fn company_policy_and_expense_details_export_through_both_workers() {
+    use calamine::Data;
+
+    let root = tempfile::tempdir().unwrap();
+    let begin = root.path().join("期初.csv");
+    let end = root.path().join("期末.csv");
+    let columns = "卡片编号,资产类别,资产名称,原值,累计折旧,寿命(月),残值率";
+    let mut opening = format!(
+        "{columns},公司代码,公司名称\n\
+         A1,设备,维修配件,100,10,12,5%,0010,甲公司\n\
+         A1,设备,维修配件,100,10,12,10%,20,乙公司\n\
+         D1,处置设备,退役设备,34,14,60,5%,0010,甲公司\n"
+    );
+    let mut closing = format!(
+        "{columns},公司编码\n\
+         A1,设备,维修配件,100,20,12,5%,20\n\
+         A1,设备,维修配件,100,20,12,10%,0010\n\
+         N1,设备,生产线,70,0,12,7.5%,30\n\
+         U1,其他设备,测试仪表,12,0,60,5%,\n\
+         U2,其他设备,缺失寿命,12,0,,,40\n"
+    );
+    for i in 1..=10 {
+        opening.push_str(&format!("E{i},工器具,运维耗材,50,5,60,5%,0010,甲公司\n"));
+        closing.push_str(&format!("E{i},工器具,运维耗材,50,10,60,5%,0010\n"));
+    }
+    fs::write(&begin, opening).unwrap();
+    fs::write(&end, closing).unwrap();
+    let mapping = json!({"category":"资产类别","name":"资产名称","originalValue":"原值","depreciation":"累计折旧","life":"寿命(月)","residualRate":"残值率"});
+    let mut params = json!({
+        "beginPath": begin, "endPath": end, "beginHeaderRow": 1, "endHeaderRow": 1,
+        "beginKeys": ["卡片编号"], "endKeys": ["卡片编号"],
+        "beginMapping": mapping, "endMapping": mapping,
+        "balanceSheetDate": "2025-12-31", "__settings": {"llm":{"enabled":false}}
+    });
+    let inspection = inspect(params.clone()).unwrap();
+    for (side, key, header) in [("begin", "beginMapping", "公司代码"), ("end", "endMapping", "公司编码")] {
+        assert_eq!(inspection["suggestedMapping"][side]["companyId"], header);
+        params[key]["companyId"] = json!(header);
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let pause = PauseCheckpoint::unpaused(cancel.clone());
+    let progress = |_: &str, _: usize, _: usize, _: &str| {};
+    let mut expected = None;
+    for (method, force_disk) in [("fa.policy_export", false), ("fa.export", true)] {
+        params["__forceDisk"] = json!(force_disk);
+        let output = root.path().join(format!("{method}.xlsx"));
+        params["outputPath"] = json!(output);
+        if method == "fa.export" {
+            run_job("fa.match", params.clone(), &progress, cancel.clone(), &pause).unwrap();
+        }
+        run_job(method, params.clone(), &progress, cancel.clone(), &pause).unwrap();
+        let mut book = open_workbook_auto(&output).unwrap();
+        let names = book.sheet_names();
+        let company_at = names.iter().position(|name| name == crate::fa_subtools::COMPANY_POLICY_SHEET).unwrap();
+        let overview = &names[company_at - 1];
+        assert_eq!(overview, if method == "fa.export" { "折旧期间" } else { "折旧政策对比" });
+        let overall = book.worksheet_range(overview).unwrap();
+        let equipment = overall.rows().skip(2).find(|row| {
+            row[0].to_string() == "设备" && row[6] == Data::Float(200.0)
+        }).unwrap();
+        assert_eq!(equipment[8].to_string(), "一致");
+
+        let company = book.worksheet_range(crate::fa_subtools::COMPANY_POLICY_SHEET).unwrap();
+        assert_eq!(company[(0, 0)].to_string(), "主体");
+        let equipment = |id: &str| company.rows().skip(2).find(|row| {
+            row[0].to_string() == id && row[2].to_string() == "设备"
+        }).unwrap();
+        for (id, begin_rate, end_rate) in [("0010", 0.05, 0.10), ("20", 0.10, 0.05)] {
+            let row = equipment(id);
+            assert_eq!(row[0], Data::String(id.to_owned()));
+            assert_eq!((row[5].clone(), row[6].clone()), (Data::Float(begin_rate), Data::Float(end_rate)));
+            assert_eq!((row[7].clone(), row[8].clone()), (Data::Float(100.0), Data::Float(100.0)));
+            assert_eq!(row[9].to_string(), "不一致");
+        }
+        let added_company = equipment("30");
+        assert_eq!((added_company[7].clone(), added_company[8].clone()), (Data::Float(0.0), Data::Float(70.0)));
+        assert_eq!(added_company[9].to_string(), "待确认");
+        assert!(company.rows().skip(2).any(|row| row[0].to_string() == "主体未填写"));
+        assert!(company.rows().skip(2).any(|row| row[0].to_string() == "40" && row[9].to_string() == "待确认"));
+        if let Some(previous) = &expected {
+            assert_eq!(previous, &company);
+        }
+        expected = Some(company);
+
+        if method == "fa.export" {
+            assert!(book.worksheet_range("01_套表地图").unwrap().used_cells().any(|(_, _, cell)| cell.to_string() == crate::fa_subtools::COMPANY_POLICY_SHEET));
+            for sheet in ["FA List", "≤12月卡片明细", "新增清单_BKD", "处置清单_BKD", "疑似费用化"] {
+                assert_eq!(book.worksheet_range(sheet).unwrap()[(0, 0)].to_string(), "公司 ID");
+            }
+            let fa = book.worksheet_range("FA List").unwrap();
+            let expense = book.worksheet_range("疑似费用化").unwrap();
+            let detail = expense.rows().skip(2).filter(|row| row[13] != Data::Empty).collect::<Vec<_>>();
+            assert_eq!(detail.len(), 12);
+            for row in detail {
+                assert!(fa.rows().skip(2).any(|fa_row| fa_row[..13] == row[..13]));
+            }
+            assert_eq!(expense[(0, 13)].to_string(), "疑似原因");
+            assert_eq!(expense[(2, 13)].to_string(), "资产名称命中关键词：配件、维修");
+            let disposal = book.worksheet_range("处置清单_BKD").unwrap();
+            assert_eq!(disposal[(2, 0)], Data::String("0010".into()));
+            assert_eq!(disposal[(2, 15)], Data::Float(14.0));
+            let result = merge(&params, &progress, &cancel).unwrap();
+            let facts = build_analysis_facts(&result, &params);
+            assert!(facts[3].1.contains("12 张") && facts[3].1.contains("700.00"), "{}", facts[3].1);
+        }
+    }
+
+    let output = root.path().join("一期映射.xlsx");
+    params["outputPath"] = json!(output);
+    params["beginMapping"]["companyId"] = Value::Null;
+    run_job("fa.policy_export", params.clone(), &progress, cancel.clone(), &pause).unwrap();
+    assert_eq!(open_workbook_auto(output).unwrap().sheet_names(), ["折旧政策对比", "税法最低折旧年限参考"]);
+
+    let single = root.path().join("单主体.csv");
+    fs::write(&single, format!("{columns},公司编码\nA1,设备,维修配件,100,10,12,5%,0010\nA2,设备,测试仪表,30,5,36,5%,\n")).unwrap();
+    params["beginPath"] = json!(single);
+    params["endPath"] = json!(single);
+    params["beginMapping"]["companyId"] = json!("公司编码");
+    let output = root.path().join("单主体.xlsx");
+    params["outputPath"] = json!(output);
+    run_job("fa.policy_export", params, &progress, cancel, &pause).unwrap();
+    assert_eq!(open_workbook_auto(output).unwrap().sheet_names(), ["折旧政策对比", "税法最低折旧年限参考"]);
+}
+
+#[test]
 fn thousands_unmatched_export_converts_amounts_without_changing_codes_or_rates() {
     use calamine::Reader;
     let dir = tempfile::tempdir().unwrap();
@@ -164,11 +289,11 @@ fn short_life_sheet_reuses_fa_values_with_spill_and_boundary_filter() {
         let mut book = open_workbook_auto(&output).unwrap();
         let fa = book.worksheet_range("FA List").unwrap();
         let short = book.worksheet_range("≤12月卡片明细").unwrap();
-        let fa_values = fa.rows().skip(2).take(lives.len()).map(|row| row[..12].to_vec()).collect::<Vec<_>>();
-        let selected = short.rows().skip(2).take(expected_ids.len()).map(|row| row[..12].to_vec()).collect::<Vec<_>>();
-        assert_eq!(selected.iter().map(|row| row[1].to_string()).collect::<Vec<_>>(), expected_ids);
+        let fa_values = fa.rows().skip(2).take(lives.len()).map(|row| row[..13].to_vec()).collect::<Vec<_>>();
+        let selected = short.rows().skip(2).take(expected_ids.len()).map(|row| row[..13].to_vec()).collect::<Vec<_>>();
+        assert_eq!(selected.iter().map(|row| row[2].to_string()).collect::<Vec<_>>(), expected_ids);
         for row in selected {
-            assert_eq!(&row, fa_values.iter().find(|other| other[1] == row[1]).unwrap());
+            assert_eq!(&row, fa_values.iter().find(|other| other[2] == row[2]).unwrap());
         }
     }
 }

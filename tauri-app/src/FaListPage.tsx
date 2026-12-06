@@ -47,6 +47,7 @@ import { FileInput } from "@/components/FileInput";
 import { FileDropInput } from "@/components/FileDropInput";
 import { StepIndicator } from "@/components/StepIndicator";
 import { DataTable } from "@/components/DataTable";
+import { PreviewSourceHeader } from "@/components/PreviewSourceHeader";
 import { SourceTableControls } from "@/components/SourceTableControls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,6 +66,7 @@ import {
 type FaMapping = {
   matchKey?: string;
   matchKeys?: string[];
+  companyId?: string;
   category?: string;
   name?: string;
   originalValue?: string;
@@ -73,6 +75,7 @@ type FaMapping = {
   life?: string;
   residualRate?: string;
   currentYearDep?: string;
+  currentYearDepMonths?: string;
   additionMethod?: string;
   additionDate?: string;
   disposalMethod?: string;
@@ -998,6 +1001,7 @@ function FaCardListPage() {
       const suggestedBegin: FaMapping = {
         ...(value.suggestedMapping.begin ?? {}),
         currentYearDep: undefined,
+        currentYearDepMonths: undefined,
         additionMethod: undefined,
         additionDate: undefined,
         disposalMethod: undefined,
@@ -1767,6 +1771,7 @@ function FaCardListPage() {
     return missing;
   };
   const mappingRoles: [keyof FaMapping, string][] = [
+    ["companyId", "公司 ID（名称或代码）"],
     ["category", "资产类别"],
     ["name", "资产名称"],
     ["originalValue", "原值"],
@@ -1775,6 +1780,7 @@ function FaCardListPage() {
     ["life", "使用寿命"],
     ["residualRate", "残值率"],
     ["currentYearDep", "本年折旧"],
+    ["currentYearDepMonths", "当年折旧月份"],
     ["additionMethod", "新增方式"],
     ["additionDate", "新增日期"],
   ];
@@ -1785,7 +1791,7 @@ function FaCardListPage() {
       !["additionMethod", "additionDate"].includes(key) ||
       shouldShowFaAdditionFields(endMapping.additionMethod),
   );
-  // 文件1 不出现只属于文件2的角色（本年折旧/新增方式/新增日期）。
+  // 文件1 不出现只属于文件2的角色。
   // 判定清单复用 faListUi 的 FA_FILE2_ONLY_MAPPING_KEYS，不另写一份。
   const rolesForSide = (side: "begin" | "end"): [keyof FaMapping, string][] =>
     faRolesForSide(side, visibleMappingRoles);
@@ -2122,7 +2128,6 @@ function FaCardListPage() {
     },
   ) => {
     const awaitingSheet = Boolean(supplement && inspect.sheets.length && !supplement.config.sheet);
-    const hasControls = Boolean(mapping && side) || Boolean(supplement);
     let controls: React.ReactNode[] | undefined;
     if (mapping && side) {
       controls = columnMappingControls(side, inspect, mapping).controls;
@@ -2206,32 +2211,37 @@ function FaCardListPage() {
           />
       )}
     </>;
+    const path = side === "begin" ? beginPath : side === "end" ? endPath : supplement?.config.path ?? "";
+    const caption = (
+      <div className="fa-table-caption">
+        <strong className="preview-source-name" title={path}>
+          {title} · {displayFileName(path)}
+        </strong>
+        {!awaitingSheet && (
+          <p>
+            {inspect.selectedSheet ?? "数据预览"} ·{" "}
+            {inspect.dimensions?.rows ?? 0} 行 ×{" "}
+            {inspect.dimensions?.columns ?? 0} 列
+          </p>
+        )}
+        {missingHint && <span className="fa-caption-missing">{missingHint}</span>}
+      </div>
+    );
     return (
       <div className="source-preview" aria-label={title}>
-      <DataTable
-        toolbar={sourceToolbar}
-        columns={awaitingSheet ? [] : inspect.headers}
-        rows={awaitingSheet ? [] : inspect.preview}
-        emptyText={awaitingSheet ? "请选择工作表" : "暂无数据"}
-        caption={
-          <div className="fa-table-caption">
-            <strong className="preview-source-name" title={side ? (side === "begin" ? beginPath : endPath) : supplement?.config.path}>
-              {title} · {displayFileName(side ? (side === "begin" ? beginPath : endPath) : supplement?.config.path ?? "")}
-            </strong>
-            <p>
-              {inspect.selectedSheet ?? "数据预览"} ·{" "}
-              {inspect.dimensions?.rows ?? 0} 行 ×{" "}
-              {inspect.dimensions?.columns ?? 0} 列
-            </p>
-            {missingHint && (
-              <span className="fa-caption-missing">{missingHint}</span>
-            )}
-          </div>
-        }
-        maxHeight={430}
-        resizeKey="fa-list.preview"
-        headerControls={controls}
-      />
+        {awaitingSheet ? (
+          <PreviewSourceHeader toolbar={sourceToolbar}>{caption}</PreviewSourceHeader>
+        ) : (
+          <DataTable
+            toolbar={sourceToolbar}
+            columns={inspect.headers}
+            rows={inspect.preview}
+            caption={caption}
+            maxHeight={430}
+            resizeKey="fa-list.preview"
+            headerControls={controls}
+          />
+        )}
       </div>
     );
   };
@@ -2239,13 +2249,12 @@ function FaCardListPage() {
     kind: "addition" | "disposal",
     config: FaSupplementConfig,
     info: FaSupplementInspect | undefined,
-    setter: React.Dispatch<React.SetStateAction<FaSupplementConfig>>,
   ) => {
-    const headers = info?.headers ?? [];
+    const awaitingSheet = Boolean(info?.sheets.length && !config.sheet);
     const title = kind === "addition" ? "本期新增清单" : "本期处置清单";
     return (
       <div className="fa-side fa-supplement-side">
-        <h3 className="fa-side-title">{title}</h3>
+        <h4 className="fa-side-title">{title}</h4>
         <Field label="清单文件">
           <div ref={kind === "addition" ? additionDropRef : disposalDropRef}>
             <FileDropInput
@@ -2275,13 +2284,13 @@ function FaCardListPage() {
               !config.path ||
               busy ||
               supplementLlmBusy ||
-              Boolean(info?.sheets.length && !config.sheet)
+              awaitingSheet
             }
             onClick={() => void inspectSupplement(kind)}
           >
             读取清单
           </Button>
-          {info && <span>已读取 {headers.length} 列</span>}
+          {info && !awaitingSheet && <span>已读取 {info.headers.length} 列</span>}
         </div>
       </div>
     );
@@ -2387,31 +2396,62 @@ function FaCardListPage() {
       />
       <div className="fa-stack">
         <Card variant="section">
-          <CardHeader>
-            <CardTitle>
-              {step === 1 ? "1. 选择文件并配置" : "2. 匹配与导出"}
-            </CardTitle>
-            <Badge
-              variant={
-                busy
-                  ? "info"
+          <CardHeader className={step === 2 ? "fa-match-header" : undefined}>
+            <div className="fa-step-heading">
+              <CardTitle>
+                {step === 1 ? "1. 选择文件并配置" : "2. 匹配与导出"}
+              </CardTitle>
+              <Badge
+                variant={
+                  busy
+                    ? "info"
+                    : resultStale
+                      ? "warning"
+                      : inspection
+                        ? "success"
+                        : "neutral"
+                }
+              >
+                {busy
+                  ? "处理中"
                   : resultStale
-                    ? "warning"
+                    ? "结果待重算"
                     : inspection
-                      ? "success"
-                      : "neutral"
-              }
-            >
-              {busy
-                ? "处理中"
-                : resultStale
-                  ? "结果待重算"
-                  : inspection
-                    ? "已读取"
-                    : "等待文件"}
-            </Badge>
+                      ? "已读取"
+                      : "等待文件"}
+              </Badge>
+            </div>
+            {step === 2 && (
+              <div className="actions" data-button-size="default">
+                <Button
+                  variant="secondary"
+                  size="default"
+                  disabled={busy}
+                  onClick={() => setStep(1)}
+                >
+                  上一步
+                </Button>
+                {busy && job ? (
+                  <Button
+                    variant="secondary"
+                    size="default"
+                    onClick={() => void cancelJobWithFeedback(job.jobId)}
+                  >
+                    停止
+                  </Button>
+                ) : (
+                  <Button
+                    variant="default"
+                    disabled={!readyToMatch}
+                    onClick={() => void start("fa.match")}
+                  >
+                    {resultStale ? "重新开始匹配" : "开始匹配"}
+                  </Button>
+                )}
+              </div>
+            )}
           </CardHeader>
-          <CardContent>
+          <CardContent className={step === 2 ? "fa-match-content" : undefined}>
             <ErrorBox error={error} onDismiss={() => setError("")} />
             {inspectStatus && (
               <p className="hint" role="status" aria-live="polite">
@@ -2679,33 +2719,6 @@ function FaCardListPage() {
             )}
             {step === 2 && (
               <>
-                <div className="actions" data-button-size="default">
-                  <Button
-                    variant="secondary"
-                    size="default"
-                    disabled={busy}
-                    onClick={() => setStep(1)}
-                  >
-                    上一步
-                  </Button>
-                  {busy && job ? (
-                    <Button
-                      variant="secondary"
-                      size="default"
-                      onClick={() => void cancelJobWithFeedback(job.jobId)}
-                    >
-                      停止
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="default"
-                      disabled={!readyToMatch}
-                      onClick={() => void start("fa.match")}
-                    >
-                      {resultStale ? "重新开始匹配" : "开始匹配"}
-                    </Button>
-                  )}
-                </div>
                 {faStats ? (
                   <div className="fa-next-choice" role="status">
                     <strong>匹配统计</strong>
@@ -2744,231 +2757,243 @@ function FaCardListPage() {
                 ) : null}
                 {matchSummarySection}
                 {exportOutcomeSection}
-                <h3>补充清单（可选）</h3>
-                {supplementLlmBusy && (
-                  <p className="hint">
-                    补充清单 LLM
-                    复核中，匹配键与字段映射暂不可修改。
-                  </p>
-                )}
-                <div className="fa-sides">
-                  {supplementEditor(
-                    "addition",
-                    addition,
-                    additionInspect,
-                    setAddition,
-                  )}
-                  {supplementEditor(
-                    "disposal",
-                    disposal,
-                    disposalInspect,
-                    setDisposal,
-                  )}
-                </div>
-                {(addition.path || disposal.path) && (
-                  <div className="actions" data-button-size="default">
-                    <Button
-                      variant="secondary"
-                      size="default"
-                      disabled={supplementLlmBusy || !supplementsReadyForReview}
-                      onClick={() => void reviewSupplements()}
-                    >
-                      {supplementLlmBusy
-                        ? "补充清单 LLM 复核中…"
-                        : "重新复核补充清单"}
-                    </Button>
-                  </div>
-                )}
-                {(addition.path || disposal.path) &&
-                  !supplementsReadyForReview && (
+                <section className="fa-match-section">
+                  <h3>补充清单（可选）</h3>
+                  {supplementLlmBusy && (
                     <p className="hint">
-                      请先选择清单文件并完成工作表读取；任一清单读取完成后即可点「重新复核补充清单」手动发起
-                      LLM 复核。新增、处置两张表都读取完成后，系统仍会自动统一复核一次。
+                      补充清单 LLM
+                      复核中，匹配键与字段映射暂不可修改。
                     </p>
                   )}
-                {(addition.path || disposal.path) && (
-                  <div className="actions" data-button-size="default">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="default"
-                      onClick={() => {
-                        supplementReviewGeneration.current += 1;
-                        setSupplementLlmBusy(false);
-                        setAddition(emptyFaSupplement());
-                        setDisposal(emptyFaSupplement());
-                        setAdditionInspect(undefined);
-                        setDisposalInspect(undefined);
-                        setSupplementLlmReview(undefined);
-                        setSupplementLlmBypassed(false);
-                        setError("");
-                      }}
-                    >
-                      无补充清单，清空配置
-                    </Button>
+                  <div className="fa-sides">
+                    {supplementEditor("addition", addition, additionInspect)}
+                    {supplementEditor("disposal", disposal, disposalInspect)}
                   </div>
-                )}
-                {(supplementLlmBusy || supplementLlmReview) && (
-                  <div
-                    className={`fa-llm-review ${
-                      supplementLlmReview?.passed === false ? "warning" : ""
-                    }`}
-                  >
-                    <div className="section-title">
-                      <h3>LLM 复核</h3>
-                      <span
-                        className={`pill ${supplementLlmBusy ? "preview" : "ready"}`}
+                  {addition.path && additionInspect && (
+                    previewTable(additionInspect, "新增清单预览", undefined, undefined, {
+                      kind: "addition",
+                      config: addition,
+                      setter: setAddition,
+                    })
+                  )}
+                  {disposal.path && disposalInspect && (
+                    previewTable(disposalInspect, "处置清单预览", undefined, undefined, {
+                      kind: "disposal",
+                      config: disposal,
+                      setter: setDisposal,
+                    })
+                  )}
+                  {(addition.path || disposal.path) && (
+                    <div className="actions" data-button-size="default">
+                      <Button
+                        variant="secondary"
+                        size="default"
+                        disabled={supplementLlmBusy || !supplementsReadyForReview}
+                        onClick={() => void reviewSupplements()}
                       >
                         {supplementLlmBusy
-                          ? "复核中"
-                          : supplementLlmReview?.enabled
-                            ? "已完成"
-                            : "未启用"}
-                      </span>
+                          ? "补充清单 LLM 复核中…"
+                          : "重新复核补充清单"}
+                      </Button>
                     </div>
-                    {supplementLlmBusy && (
-                      <p>正在核对补充清单字段和第一步匹配 ID 口径。</p>
-                    )}
-                    {supplementLlmReview && !supplementLlmBusy ? (
-                      <div className="fa-review-conclusion" role="status">
-                        <strong>复核结论</strong>
-                        <p>
-                          {faSuggestionMessage(
-                            supplementLlmReview,
-                            supplementLlmChanges.length,
-                            supplementLlmPending.length,
-                          )}
-                        </p>
-                      </div>
-                    ) : null}
-                    {supplementLlmChanges.map((change) => (
-                      <div
-                        className={`fa-review-item fa-change${change.attention ? " attention" : ""}`}
-                        key={change.id}
-                      >
-                        <strong>{change.label}</strong>
-                        <span className="fa-change-diff">
-                          {change.before} → {change.after}
-                        </span>
-                        {!!change.reason && (
-                          <span>
-                            {change.reason}
-                            {change.confidence
-                              ? `（把握 ${Math.round(change.confidence * 100)}%）`
-                              : ""}
-                          </span>
-                        )}
-                        <div className="actions compact">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => undoSupplementLlmChange(change)}
-                          >
-                            撤销
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                    {supplementLlmPending.map((item) => (
-                      <div className="fa-review-item fa-pending" key={item.id}>
-                        <strong>
-                          {item.label}
-                          <em>待确认，未改动</em>
-                        </strong>
-                        <span className="fa-change-diff">
-                          {item.current} → {item.suggested}
-                        </span>
-                        {!!item.reason && (
-                          <span>
-                            {pendingReasonText(item.reason)}
-                            {item.confidence
-                              ? `（把握 ${Math.round(item.confidence * 100)}%）`
-                              : ""}
-                          </span>
-                        )}
-                        <div className="actions compact">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => acceptSupplementLlmPending(item)}
-                          >
-                            采纳
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() =>
-                              setSupplementLlmPending((current) =>
-                                current.filter((value) => value.id !== item.id),
-                              )
-                            }
-                          >
-                            保留当前
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <h3>输出</h3>
-                <div className="form-grid">
-                  <Field label="期初显示名称">
-                    <Input
-                      value={beginDisplayName}
-                      onChange={(e) => setBeginDisplayName(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="期末显示名称">
-                    <Input
-                      value={endDisplayName}
-                      onChange={(e) => setEndDisplayName(e.target.value)}
-                    />
-                  </Field>
-                  <Field
-                    label="资产负债表日"
-                    required
-                    hint="折旧测算与跨期新增分析按此日期截止，请确认与账套年度一致。"
-                  >
-                    <DateInput
-                      value={balanceSheetDate}
-                      onChange={setBalanceSheetDate}
-                    />
-                  </Field>
-                </div>
-                <Field label="输出文件">
-                  <FileInput
-                    value={outputPath}
-                    placeholder="选择期末文件后自动填入默认保存位置"
-                    onBrowse={() => void chooseOutput()}
-                    onClear={outputPathTouched ? resetOutputPath : undefined}
-                    browseLabel="选择"
-                    clearLabel="恢复默认"
-                  />
-                </Field>
-                <div className="actions" data-button-size="default">
-                  {busy && job ? (
-                    <Button
-                      variant="secondary"
-                      size="default"
-                      onClick={() => void cancelJobWithFeedback(job.jobId)}
-                    >
-                      停止
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="default"
-                      disabled={!inspection || missingRoles("begin").length > 0 || missingRoles("end").length > 0}
-                      onClick={() => void start("fa.export")}
-                    >
-                      生成 FA List 底稿
-                    </Button>
                   )}
-                </div>
+                  {(addition.path || disposal.path) &&
+                    !supplementsReadyForReview && (
+                      <p className="hint">
+                        请先选择清单文件并完成工作表读取；任一清单读取完成后即可点「重新复核补充清单」手动发起
+                        LLM 复核。新增、处置两张表都读取完成后，系统仍会自动统一复核一次。
+                      </p>
+                    )}
+                  {(addition.path || disposal.path) && (
+                    <div className="actions" data-button-size="default">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="default"
+                        onClick={() => {
+                          supplementReviewGeneration.current += 1;
+                          setSupplementLlmBusy(false);
+                          setAddition(emptyFaSupplement());
+                          setDisposal(emptyFaSupplement());
+                          setAdditionInspect(undefined);
+                          setDisposalInspect(undefined);
+                          setSupplementLlmReview(undefined);
+                          setSupplementLlmBypassed(false);
+                          setError("");
+                        }}
+                      >
+                        无补充清单，清空配置
+                      </Button>
+                    </div>
+                  )}
+                  {(supplementLlmBusy || supplementLlmReview) && (
+                    <div
+                      className={`fa-llm-review ${
+                        supplementLlmReview?.passed === false ? "warning" : ""
+                      }`}
+                    >
+                      <div className="section-title">
+                        <h3>LLM 复核</h3>
+                        <span
+                          className={`pill ${supplementLlmBusy ? "preview" : "ready"}`}
+                        >
+                          {supplementLlmBusy
+                            ? "复核中"
+                            : supplementLlmReview?.enabled
+                              ? "已完成"
+                              : "未启用"}
+                        </span>
+                      </div>
+                      {supplementLlmBusy && (
+                        <p>正在核对补充清单字段和第一步匹配 ID 口径。</p>
+                      )}
+                      {supplementLlmReview && !supplementLlmBusy ? (
+                        <div className="fa-review-conclusion" role="status">
+                          <strong>复核结论</strong>
+                          <p>
+                            {faSuggestionMessage(
+                              supplementLlmReview,
+                              supplementLlmChanges.length,
+                              supplementLlmPending.length,
+                            )}
+                          </p>
+                        </div>
+                      ) : null}
+                      {supplementLlmChanges.map((change) => (
+                        <div
+                          className={`fa-review-item fa-change${change.attention ? " attention" : ""}`}
+                          key={change.id}
+                        >
+                          <strong>{change.label}</strong>
+                          <span className="fa-change-diff">
+                            {change.before} → {change.after}
+                          </span>
+                          {!!change.reason && (
+                            <span>
+                              {change.reason}
+                              {change.confidence
+                                ? `（把握 ${Math.round(change.confidence * 100)}%）`
+                                : ""}
+                            </span>
+                          )}
+                          <div className="actions compact">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => undoSupplementLlmChange(change)}
+                            >
+                              撤销
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                      {supplementLlmPending.map((item) => (
+                        <div className="fa-review-item fa-pending" key={item.id}>
+                          <strong>
+                            {item.label}
+                            <em>待确认，未改动</em>
+                          </strong>
+                          <span className="fa-change-diff">
+                            {item.current} → {item.suggested}
+                          </span>
+                          {!!item.reason && (
+                            <span>
+                              {pendingReasonText(item.reason)}
+                              {item.confidence
+                                ? `（把握 ${Math.round(item.confidence * 100)}%）`
+                                : ""}
+                            </span>
+                          )}
+                          <div className="actions compact">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => acceptSupplementLlmPending(item)}
+                            >
+                              采纳
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() =>
+                                setSupplementLlmPending((current) =>
+                                  current.filter((value) => value.id !== item.id),
+                                )
+                              }
+                            >
+                              保留当前
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+                <section className="fa-match-section">
+                  <h3>输出</h3>
+                  <div className="form-grid">
+                    <Field label="期初显示名称">
+                      <Input
+                        value={beginDisplayName}
+                        onChange={(e) => setBeginDisplayName(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="期末显示名称">
+                      <Input
+                        value={endDisplayName}
+                        onChange={(e) => setEndDisplayName(e.target.value)}
+                      />
+                    </Field>
+                    <Field
+                      label="资产负债表日"
+                      required
+                      hint="折旧测算与跨期新增分析按此日期截止，请确认与账套年度一致。"
+                    >
+                      <DateInput
+                        value={balanceSheetDate}
+                        onChange={setBalanceSheetDate}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="输出文件">
+                    <FileInput
+                      value={outputPath}
+                      placeholder="选择期末文件后自动填入默认保存位置"
+                      onBrowse={() => void chooseOutput()}
+                      onClear={outputPathTouched ? resetOutputPath : undefined}
+                      browseLabel="选择"
+                      clearLabel="恢复默认"
+                    />
+                  </Field>
+                  <p className="hint">
+                    两期均映射公司 ID 且识别到多个主体时，自动生成分主体折旧政策对比。
+                  </p>
+                  <div className="actions" data-button-size="default">
+                    {busy && job ? (
+                      <Button
+                        variant="secondary"
+                        size="default"
+                        onClick={() => void cancelJobWithFeedback(job.jobId)}
+                      >
+                        停止
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="default"
+                        disabled={!inspection || missingRoles("begin").length > 0 || missingRoles("end").length > 0}
+                        onClick={() => void start("fa.export")}
+                      >
+                        生成 FA List 底稿
+                      </Button>
+                    )}
+                  </div>
+                </section>
               </>
             )}
           </CardContent>
         </Card>
-        <aside className="fa-preview-workspace" aria-label="文件预览工作区">
+        {step === 1 && (
+          <aside className="fa-preview-workspace" aria-label="文件预览工作区">
             <div className="fa-preview-workspace-title">
               <div>
                 <h2>文件预览</h2>
@@ -2976,8 +3001,7 @@ function FaCardListPage() {
                 <p className="mapping-requirement-legend">
                   ＊ 为必填字段。
                 </p>
-                {step === 1 &&
-                  inspection &&
+                {inspection &&
                   (() => {
                     const beginMissing = missingRoles("begin");
                     const endMissing = missingRoles("end");
@@ -2993,12 +3017,10 @@ function FaCardListPage() {
                     );
                   })()}
               </div>
-              <Badge variant="info">
-                {step === 1 ? "导入文件" : "补充清单"}
-              </Badge>
+              <Badge variant="info">导入文件</Badge>
             </div>
             <div className="fa-preview-stack">
-              {step === 1 && inspection ? (
+              {inspection ? (
                 <>
                   {previewTable(
                     inspection.begin,
@@ -3013,7 +3035,7 @@ function FaCardListPage() {
                     "end",
                   )}
                 </>
-              ) : step === 1 ? (
+              ) : (
                 <>
                   <section className="fa-preview fa-preview-empty-card">
                     <header>期初文件预览</header>
@@ -3024,48 +3046,10 @@ function FaCardListPage() {
                     <EmptyState compact title="等待结果" description="选择期末文件并读取结构后，在此显示表格内容。" />
                   </section>
                 </>
-              ) : (
-                <>
-                  {additionInspect ? (
-                    previewTable(
-                      additionInspect,
-                      "新增清单预览",
-                      undefined,
-                      undefined,
-                      {
-                        kind: "addition",
-                        config: addition,
-                        setter: setAddition,
-                      },
-                    )
-                  ) : (
-                    <section className="fa-preview fa-preview-empty-card">
-                      <header>新增清单预览</header>
-                      <EmptyState compact title="等待结果" description="选择新增清单及工作表后，在此显示表格内容。" />
-                    </section>
-                  )}
-                  {disposalInspect ? (
-                    previewTable(
-                      disposalInspect,
-                      "处置清单预览",
-                      undefined,
-                      undefined,
-                      {
-                        kind: "disposal",
-                        config: disposal,
-                        setter: setDisposal,
-                      },
-                    )
-                  ) : (
-                    <section className="fa-preview fa-preview-empty-card">
-                      <header>处置清单预览</header>
-                      <EmptyState compact title="等待结果" description="选择处置清单及工作表后，在此显示表格内容。" />
-                    </section>
-                  )}
-                </>
               )}
             </div>
           </aside>
+        )}
       </div>
     </>
   );

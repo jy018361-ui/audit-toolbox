@@ -44,6 +44,7 @@ const MERGE_PARAM_FIELDS: &[&str] = &[
     "endDepreciation",
     "removeSpaces",
     "caseSensitive",
+    "handleDuplicates",
 ];
 
 pub(crate) struct LoadedSnapshot {
@@ -63,6 +64,9 @@ fn merge_params_subset(params: &Value) -> Map<String, Value> {
                 out.insert((*field).to_owned(), value.clone());
             }
         }
+    }
+    if let Some(end_mapping) = out.get_mut("endMapping").and_then(Value::as_object_mut) {
+        end_mapping.remove("currentYearDepMonths");
     }
     out
 }

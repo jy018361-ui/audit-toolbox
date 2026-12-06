@@ -1,5 +1,10 @@
 # FA List Rust 迁移覆盖矩阵
 
+## 2026-12-06 · 期末当年折旧月份
+
+- `fa.inspect` 与 `fa.review` 支持文件 2 的选填月份数。自动识别检查 0–12 样例，同时保留人工映射和导出异常值的能力。
+- `fa.export` 在「FA List」N 列输出期末源值，原折旧测算区顺延。回归覆盖内存和磁盘导出、其他页签数据与公式对照，以及映射缺省时的列位。运行 `cargo test --manifest-path src-tauri/Cargo.toml --lib current_year_dep_months`。
+
 ## 2026-11-26 · 分主体折旧政策与疑似费用化明细
 
 - `fa.inspect` 和 `fa.review` 支持两期选填公司 ID（名称或代码）。两侧存在同类列时本地映射优先使用可配对的代码列，其次是名称列。公司 ID 保留文本和前导零。

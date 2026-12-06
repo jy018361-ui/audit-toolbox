@@ -159,13 +159,15 @@ export const FA_LLM_ROLE_MAP: Record<string, string> = {
   life: "life",
   residual: "residualRate",
   current_year_dep: "currentYearDep",
+  current_year_dep_months: "currentYearDepMonths",
   addition_method: "additionMethod",
   addition_date: "additionDate",
 };
-// 这三个字段描述本期/新增信息，只属于文件2（期末）。文件1即使列名相似也
+// 这些字段描述本期/新增信息，只属于文件2（期末）。文件1即使列名相似也
 // 不参与映射，避免脚本或 LLM 的旧建议重新把它们写回期初侧。
 export const FA_FILE2_ONLY_MAPPING_KEYS = new Set([
   "currentYearDep",
+  "currentYearDepMonths",
   "additionMethod",
   "additionDate",
 ]);

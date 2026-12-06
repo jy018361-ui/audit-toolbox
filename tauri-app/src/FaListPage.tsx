@@ -75,6 +75,7 @@ type FaMapping = {
   life?: string;
   residualRate?: string;
   currentYearDep?: string;
+  currentYearDepMonths?: string;
   additionMethod?: string;
   additionDate?: string;
   disposalMethod?: string;
@@ -1000,6 +1001,7 @@ function FaCardListPage() {
       const suggestedBegin: FaMapping = {
         ...(value.suggestedMapping.begin ?? {}),
         currentYearDep: undefined,
+        currentYearDepMonths: undefined,
         additionMethod: undefined,
         additionDate: undefined,
         disposalMethod: undefined,
@@ -1778,6 +1780,7 @@ function FaCardListPage() {
     ["life", "使用寿命"],
     ["residualRate", "残值率"],
     ["currentYearDep", "本年折旧"],
+    ["currentYearDepMonths", "当年折旧月份"],
     ["additionMethod", "新增方式"],
     ["additionDate", "新增日期"],
   ];
@@ -1788,7 +1791,7 @@ function FaCardListPage() {
       !["additionMethod", "additionDate"].includes(key) ||
       shouldShowFaAdditionFields(endMapping.additionMethod),
   );
-  // 文件1 不出现只属于文件2的角色（本年折旧/新增方式/新增日期）。
+  // 文件1 不出现只属于文件2的角色。
   // 判定清单复用 faListUi 的 FA_FILE2_ONLY_MAPPING_KEYS，不另写一份。
   const rolesForSide = (side: "begin" | "end"): [keyof FaMapping, string][] =>
     faRolesForSide(side, visibleMappingRoles);

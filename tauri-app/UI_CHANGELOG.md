@@ -1,3 +1,11 @@
+## 2026-12-06 · FA List 增加期末当年折旧月份映射
+
+目标：在套表中核对账面计提月数和工具测算月数。
+
+设计决策：期末文件的列头下拉和字段映射面板增加选填「当年折旧月份」，支持本地和 LLM 识别。映射后在「FA List」的 N 列显示来源月份。
+
+验证：`npx vitest run src/faListUi.test.ts src/FaSourceHeaderControls.test.tsx`，导出回归见 `FA_RUST_PARITY.md`。
+
 ## 2026-12-06 · 移除 FA List 第二步底部文件预览卡片
 
 目标：直接导出时，页面在输出设置处收尾。

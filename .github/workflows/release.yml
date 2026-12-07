@@ -58,7 +58,6 @@ jobs:
           tauriScript: npm run tauri --
 
       - name: Publish release and sync Dev update channel
-        if: steps.release.outputs.channel == 'dev'
         uses: actions/github-script@v7
         env:
           RELEASE_ID: ${{ steps.build.outputs.releaseId }}

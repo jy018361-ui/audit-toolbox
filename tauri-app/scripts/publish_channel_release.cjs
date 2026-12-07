@@ -14,12 +14,11 @@ function isNewer(next, previous) {
 }
 
 function validateManifest(manifest, tag, repo) {
-  devParts(manifest.version);
   if (manifest.version !== tag.slice(1)) throw new Error('更新清单与发布版本不一致。');
   const platforms = Object.values(manifest.platforms || {});
   const prefix = `https://github.com/${repo.owner}/${repo.repo}/releases/download/${tag}/`;
   if (!platforms.length || platforms.some(p => !p || !p.signature || typeof p.url !== 'string' || !p.url.startsWith(prefix))) {
-    throw new Error('开发更新必须指向本次发布的签名安装包。');
+    throw new Error('更新必须指向本次发布的签名安装包。');
   }
 }
 
@@ -146,11 +145,8 @@ async function publish({github, context}) {
   if (!release.assets.some(a => a.name === 'latest.json') || !release.assets.some(a => a.name.endsWith('.exe.sig'))) {
     throw new Error('安装包更新清单或签名缺失，保留草稿。');
   }
-  let loaded;
-  if (dev) {
-    loaded = await loadManifest(github, repo, release, tag);
-    await normalizeReleaseAsset(github, repo, release, loaded);
-  }
+  const loaded = await loadManifest(github, repo, release, tag);
+  await normalizeReleaseAsset(github, repo, release, loaded);
   await github.rest.repos.updateRelease({
     ...repo, release_id: release.id, draft: false, prerelease: dev,
     make_latest: dev ? 'false' : 'true',
